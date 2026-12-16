@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+/* Design tokens from the Manufacturing Ledger design system (light theme). */
+@theme {
+  --color-page: #f5f7fa;
+  --color-card: #ffffff;
+  --color-sidebar: #1b2a41;
+  --color-hover: #eef2f7;
+  --color-ink: #1a2233;
+  --color-muted: #5b6475;
+  --color-on-sidebar: #e6ecf5;
+  --color-on-sidebar-muted: #9fb0c8;
+  --color-accent: #1f4e9a;
+  --color-receipt: #1e7a4c;
+  --color-payment: #b42318;
+  --color-pending: #8a5a00;
+  --color-control: #8a94a6;
+  --color-subtle: #e3e8ef;
+
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+html,
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}

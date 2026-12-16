@@ -1,0 +1,9 @@
+{
+  "name": "Lohakhata · Umakant Pandey Iron Steel Works",
+  "short_name": "Lohakhata",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F7FA",
+  "theme_color": "#1B2A41",
+  "icons": [{ "src": "/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

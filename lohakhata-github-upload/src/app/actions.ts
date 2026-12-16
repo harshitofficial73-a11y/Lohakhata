@@ -1,0 +1,564 @@
+"use server";
+
+import { randomUUID } from "crypto";
+import { revalidatePath } from "next/cache";
+import { getStore } from "@/lib/store";
+import { getCurrentUser, requireAdmin, type CurrentUser } from "@/lib/auth/session";
+import { parseRupeesToPaise, MoneyError } from "@/lib/domain/money";
+import { buildBill, initialApproval, LedgerError, type BillInput } from "@/lib/domain/ledger";
+import { checkBillDuplicate, checkPaymentDuplicate, hasBlocking } from "@/lib/domain/duplicates";
+import { recordItcCheck, ItcError, ITC_STATUSES } from "@/lib/domain/itc";
+import { financialYearOf, todayIST, assertIsoDate } from "@/lib/domain/dates";
+import { reminderMessage } from "@/lib/domain/reminders";
+import { parseOpeningCsv } from "@/lib/domain/opening";
+import {
+  EXPENSE_CATEGORIES,
+  EVIDENCE_CATEGORIES,
+  type Attachment,
+  type Bill,
+  type BillKind,
+  type Expense,
+  type ItcStatus,
+  type Party,
+  type PartyType,
+  type Payment,
+  type PaymentKind,
+  type PaymentMode,
+} from "@/lib/domain/types";
+import { sniffEvidenceType, sha256Hex, evidenceStoragePath, MAX_EVIDENCE_BYTES } from "@/lib/evidence";
+import { COMPANY } from "@/config/company";
+
+export interface ActionState {
+  ok: boolean;
+  message?: string;
+  errors?: string[];
+  warnings?: string[];
+  needsConfirm?: boolean;
+}
+
+const PAYMENT_MODES: PaymentMode[] = ["NEFT", "RTGS", "IMPS", "UPI", "Cheque", "Cash", "Other"];
+const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
+const isOn = (fd: FormData, key: string) => fd.get(key) === "on";
+
+function fail(errors: string[]): ActionState {
+  return { ok: false, errors };
+}
+
+function errMessage(e: unknown): string {
+  if (e instanceof LedgerError || e instanceof MoneyError || e instanceof ItcError) return e.message;
+  if (e instanceof Error) return e.message;
+  return "Something went wrong";
+}
+
+function companyId(): string {
+  return process.env.LOHAKHATA_COMPANY_ID ?? "local";
+}
+
+/** Every write needs a signed-in member. Local mode has no sign-in and uses a local admin. */
+async function member(): Promise<CurrentUser> {
+  const user = await getCurrentUser();
+  if (!user) throw new Error("Sign in required");
+  return user;
+}
+
+/** Refreshes every page that shows book data after a write. */
+function revalidateAll() {
+  for (const path of ["/", "/bills", "/payments", "/expenses", "/approvals", "/reminders", "/itc", "/parties", "/reports", "/evidence", "/opening", "/audit"]) {
+    revalidatePath(path);
+  }
+}
+
+/* ----------------------------------------------------------------- parties */
+
+export async function createPartyAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await member();
+  const name = str(fd, "name");
+  const type = str(fd, "type") as PartyType;
+  const phone = str(fd, "phone").replace(/[\s+-]/g, "");
+  const gstin = str(fd, "gstin").toUpperCase();
+  const creditDays = Number(str(fd, "creditDays") || "0");
+
+  const errors: string[] = [];
+  if (!name) errors.push("Party name is required");
+  if (!["customer", "supplier", "both"].includes(type)) errors.push("Choose customer, supplier or both");
+  if (phone && !/^\d{10,13}$/.test(phone)) errors.push("Phone must be 10 digits (with country code if not Indian)");
+  if (gstin && !/^[0-9A-Z]{15}$/.test(gstin)) errors.push("GSTIN must be 15 characters");
+  if (!Number.isInteger(creditDays) || creditDays < 0) errors.push("Credit days must be a whole number");
+  if (errors.length) return fail(errors);
+
+  // Opening balances are not set here. Admins set them through the Opening balances import.
+  const party: Party = { id: randomUUID(), name, type, phone: phone || undefined, gstin: gstin || undefined, creditDays, openingBalancePaise: 0 };
+  try {
+    const store = getStore();
+    await store.addParty(party);
+    await store.audit({ actor: user.email, action: "party.create", recordId: party.id, detail: { name }, at: new Date().toISOString() });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: `Saved ${name}` };
+}
+
+/* ----------------------------------------------------------------- bills */
+
+export async function createBillAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await member();
+  const kind = str(fd, "kind") as BillKind;
+  const number = str(fd, "number");
+  const date = str(fd, "date");
+  const dueDate = str(fd, "dueDate");
+  const partyId = str(fd, "partyId");
+  const taxableRaw = str(fd, "taxable");
+  const rate = Number(str(fd, "gstRate"));
+  const interState = isOn(fd, "interState");
+  const confirm = isOn(fd, "confirmWarnings");
+
+  const errors: string[] = [];
+  if (kind !== "sale" && kind !== "purchase") errors.push("Bill type is missing");
+  try {
+    assertIsoDate(date, "Invoice date");
+    assertIsoDate(dueDate, "Due date");
+  } catch (e) {
+    errors.push(errMessage(e));
+  }
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) errors.push("Choose a GST rate");
+  if (errors.length) return fail(errors);
+
+  let taxablePaise: number;
+  try {
+    taxablePaise = parseRupeesToPaise(taxableRaw);
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+
+  // Tax is computed in integer paise. Intra-state splits the rate equally into CGST and SGST.
+  const totalTax = Math.round((taxablePaise * rate) / 100);
+  const half = Math.round((taxablePaise * rate) / 200);
+  const input: BillInput = {
+    kind,
+    number,
+    date,
+    dueDate,
+    partyId,
+    taxablePaise,
+    cgstPaise: interState ? 0 : half,
+    sgstPaise: interState ? 0 : half,
+    igstPaise: interState ? totalTax : 0,
+  };
+
+  try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const party = snapshot.parties.find((p) => p.id === partyId);
+    if (!party) return fail(["Choose a party"]);
+    if (kind === "sale" && party.type === "supplier") return fail([`${party.name} is a supplier, not a customer`]);
+    if (kind === "purchase" && party.type === "customer") return fail([`${party.name} is a customer, not a supplier`]);
+
+    const bill = buildBill(randomUUID(), input, new Date().toISOString(), {
+      actor: user.email,
+      isAdmin: user.role === "admin",
+    });
+    const dup = checkBillDuplicate({ kind, number: bill.number, partyId, fy: bill.fy, date, totalPaise: bill.totalPaise }, snapshot.bills);
+    if (hasBlocking(dup)) return fail(dup.blocking);
+    if (dup.warnings.length && !confirm) {
+      return { ok: false, needsConfirm: true, warnings: dup.warnings, message: "Check the warning, then save again to confirm." };
+    }
+
+    await store.addBill(bill);
+    await store.audit({
+      actor: user.email,
+      action: `${kind}.create`,
+      recordId: bill.id,
+      detail: { number: bill.number, total: bill.totalPaise, party: party.name, approval: bill.approval },
+      at: new Date().toISOString(),
+    });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  const awaitingApproval = user.role !== "admin";
+  return {
+    ok: true,
+    message: awaitingApproval
+      ? `Sent for approval: ${kind === "sale" ? "sales" : "purchase"} bill ${number.trim()}`
+      : `Saved ${kind === "sale" ? "sales" : "purchase"} bill ${number.trim()}`,
+  };
+}
+
+/* -------------------------------------------------------------- payments */
+
+export async function createPaymentAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await member();
+  const kind = str(fd, "kind") as PaymentKind;
+  const date = str(fd, "date") || todayIST();
+  const partyId = str(fd, "partyId");
+  const amountRaw = str(fd, "amount");
+  const mode = str(fd, "mode") as PaymentMode;
+  const utr = str(fd, "utr");
+  const confirm = isOn(fd, "confirmWarnings");
+
+  const errors: string[] = [];
+  if (kind !== "receipt" && kind !== "payment") errors.push("Choose receipt or payment");
+  if (!PAYMENT_MODES.includes(mode)) errors.push("Choose a payment mode");
+  if (!partyId) errors.push("Choose a party");
+  try {
+    assertIsoDate(date, "Date");
+  } catch (e) {
+    errors.push(errMessage(e));
+  }
+  if (errors.length) return fail(errors);
+
+  let amountPaise: number;
+  try {
+    amountPaise = parseRupeesToPaise(amountRaw);
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  if (amountPaise <= 0) return fail(["Amount must be greater than zero"]);
+
+  try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const party = snapshot.parties.find((p) => p.id === partyId);
+    if (!party) return fail(["Choose a party"]);
+    if (kind === "receipt" && party.type === "supplier") return fail([`${party.name} is a supplier; record a payment instead`]);
+    if (kind === "payment" && party.type === "customer") return fail([`${party.name} is a customer; record a receipt instead`]);
+
+    const now = new Date().toISOString();
+    const payment: Payment = {
+      id: randomUUID(),
+      kind,
+      date,
+      partyId,
+      amountPaise,
+      mode,
+      utr: utr || undefined,
+      fy: financialYearOf(date),
+      createdAt: now,
+      ...initialApproval(user.email, user.role === "admin", now),
+    };
+    const dup = checkPaymentDuplicate({ kind, partyId, utr: payment.utr, amountPaise, date }, snapshot.payments);
+    if (hasBlocking(dup)) return fail(dup.blocking);
+    if (dup.warnings.length && !confirm) {
+      return { ok: false, needsConfirm: true, warnings: dup.warnings, message: "Check the warning, then save again to confirm." };
+    }
+
+    await store.addPayment(payment);
+    await store.audit({
+      actor: user.email,
+      action: `${kind}.create`,
+      recordId: payment.id,
+      detail: { amount: amountPaise, party: party.name, utr: payment.utr ?? null, approval: payment.approval },
+      at: now,
+    });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: kind === "receipt" ? "Receipt saved" : "Payment saved" };
+}
+
+/* -------------------------------------------------------------- expenses */
+
+export async function createExpenseAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await member();
+  const date = str(fd, "date") || todayIST();
+  const category = str(fd, "category");
+  const payee = str(fd, "payee");
+  const amountRaw = str(fd, "amount");
+  const mode = str(fd, "mode") as PaymentMode;
+  const note = str(fd, "note");
+
+  const errors: string[] = [];
+  if (!(EXPENSE_CATEGORIES as readonly string[]).includes(category)) errors.push("Choose an expense category");
+  if (!payee) errors.push("Payee is required");
+  if (!PAYMENT_MODES.includes(mode)) errors.push("Choose how it was paid");
+  try {
+    assertIsoDate(date, "Date");
+  } catch (e) {
+    errors.push(errMessage(e));
+  }
+  if (errors.length) return fail(errors);
+
+  let amountPaise: number;
+  try {
+    amountPaise = parseRupeesToPaise(amountRaw);
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  if (amountPaise <= 0) return fail(["Amount must be greater than zero"]);
+
+  try {
+    const now = new Date().toISOString();
+    const expense: Expense = {
+      id: randomUUID(),
+      date,
+      fy: financialYearOf(date),
+      category,
+      payee,
+      amountPaise,
+      mode,
+      note: note || undefined,
+      createdAt: now,
+      ...initialApproval(user.email, user.role === "admin", now),
+    };
+    await getStore().addExpense(expense);
+    await getStore().audit({ actor: user.email, action: "expense.create", recordId: expense.id, detail: { category, amount: amountPaise, approval: expense.approval }, at: now });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: "Expense saved" };
+}
+
+/* ------------------------------------------------- approvals and reversals */
+
+type EntryKind = "bill" | "payment" | "expense";
+type Entry = Bill | Payment | Expense;
+
+async function findEntry(kind: EntryKind, id: string): Promise<Entry | undefined> {
+  const snapshot = await getStore().snapshot();
+  if (kind === "bill") return snapshot.bills.find((b) => b.id === id);
+  if (kind === "payment") return snapshot.payments.find((p) => p.id === id);
+  return snapshot.expenses.find((e) => e.id === id);
+}
+
+/** Writes an updated entry back to the store table it came from. */
+async function saveEntry(kind: EntryKind, entry: Entry) {
+  const store = getStore();
+  if (kind === "bill") return store.updateBill(entry as Bill);
+  if (kind === "payment") return store.updatePayment(entry as Payment);
+  return store.updateExpense(entry as Expense);
+}
+
+/** Admin approves a pending entry. The approval posts it to the ledger. */
+export async function approveAction(kind: EntryKind, id: string): Promise<ActionState> {
+  const user = await requireAdmin(await getCurrentUser());
+  try {
+    const found = await findEntry(kind, id);
+    if (!found) return fail(["Entry not found"]);
+    if (found.approval !== "pending") return fail(["Only pending entries can be approved"]);
+    const at = new Date().toISOString();
+    await saveEntry(kind, { ...found, approval: "approved", approvedBy: user.email, approvedAt: at, remark: undefined });
+    await getStore().audit({ actor: user.email, action: `${kind}.approve`, recordId: id, detail: {}, at });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: "Approved and posted to the books" };
+}
+
+/** Admin rejects or returns an entry with a mandatory reason. */
+export async function rejectOrReturnAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await requireAdmin(await getCurrentUser());
+  const kind = str(fd, "kind") as EntryKind;
+  const id = str(fd, "id");
+  const mode = str(fd, "mode") === "returned" ? "returned" : "rejected";
+  const remark = str(fd, "remark");
+  if (!remark) return fail(["Give a reason. The person who entered it needs to know what to correct."]);
+  try {
+    const found = await findEntry(kind, id);
+    if (!found) return fail(["Entry not found"]);
+    if (found.approval !== "pending") return fail(["Only pending entries can be rejected or returned"]);
+    const at = new Date().toISOString();
+    await saveEntry(kind, { ...found, approval: mode, remark, approvedBy: user.email, approvedAt: at });
+    await getStore().audit({ actor: user.email, action: `${kind}.${mode}`, recordId: id, detail: { remark }, at });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: mode === "returned" ? "Returned for correction" : "Rejected" };
+}
+
+/**
+ * Admin reverses an approved payment or expense. The original stays in the audit trail;
+ * the reversal is a new entry whose postings are the opposite of the original.
+ */
+export async function reverseEntryAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await requireAdmin(await getCurrentUser());
+  const kind = str(fd, "kind") as "payment" | "expense";
+  const id = str(fd, "id");
+  const reason = str(fd, "reason");
+  if (!reason) return fail(["Give a reason for the reversal"]);
+  try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const now = new Date().toISOString();
+    const date = todayIST();
+    if (kind === "payment") {
+      const original = snapshot.payments.find((p) => p.id === id);
+      if (!original || original.approval !== "approved" || original.reversalOf) return fail(["Only an approved, unreversed payment can be reversed"]);
+      if (snapshot.payments.some((p) => p.reversalOf === id)) return fail(["This payment is already reversed"]);
+      // A reversal does not repeat the bank reference, so the UTR unique index is not triggered.
+      const reversal: Payment = { ...original, id: randomUUID(), date, fy: financialYearOf(date), utr: undefined, reversalOf: id, createdAt: now, approval: "approved", createdBy: user.email, approvedBy: user.email, approvedAt: now, remark: reason };
+      await store.addPayment(reversal);
+    } else {
+      const original = snapshot.expenses.find((e) => e.id === id);
+      if (!original || original.approval !== "approved" || original.reversalOf) return fail(["Only an approved, unreversed expense can be reversed"]);
+      if (snapshot.expenses.some((e) => e.reversalOf === id)) return fail(["This expense is already reversed"]);
+      const reversal: Expense = { ...original, id: randomUUID(), date, fy: financialYearOf(date), reversalOf: id, createdAt: now, approval: "approved", createdBy: user.email, approvedBy: user.email, approvedAt: now, remark: reason };
+      await store.addExpense(reversal);
+    }
+    await store.audit({ actor: user.email, action: `${kind}.reverse`, recordId: id, detail: { reason }, at: now });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: "Reversed with an adjusting entry. The original stays in the audit trail." };
+}
+
+/* ------------------------------------------------------- opening balances */
+
+/** Admin only. Sets opening balances from CSV rows. Capital absorbs the difference so the books balance. */
+export async function importOpeningAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await requireAdmin(await getCurrentUser());
+  const text = String(fd.get("csv") ?? "");
+  if (!text.trim()) return fail(["Paste the opening balances first"]);
+  try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const parsed = parseOpeningCsv(text, snapshot.parties);
+    if (parsed.errors.length) return fail(parsed.errors);
+    if (parsed.rows.length === 0) return fail(["No rows to import"]);
+    const at = new Date().toISOString();
+    for (const row of parsed.rows) {
+      const party = snapshot.parties.find((p) => p.id === row.partyId)!;
+      await store.updateParty({ ...party, openingBalancePaise: row.amountPaise });
+    }
+    await store.audit({
+      actor: user.email,
+      action: "opening.import",
+      recordId: "opening",
+      detail: { rows: parsed.rows.length, totalDr: parsed.totalDrPaise, totalCr: parsed.totalCrPaise },
+      at,
+    });
+    revalidateAll();
+    return { ok: true, message: `Imported ${parsed.rows.length} opening balances` };
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+}
+
+/* ------------------------------------------------------------- evidence */
+
+export async function uploadEvidenceAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await member();
+  // The form sends one "target" value shaped "bill:<id>", "payment:<id>" or "expense:<id>".
+  const [targetType, targetId] = str(fd, "target").split(":") as [Attachment["targetType"], string];
+  const category = str(fd, "category");
+  // Either the file picker ("file") or the camera input ("photo") carries the upload.
+  const file = [fd.get("file"), fd.get("photo")].find((f) => f instanceof File && f.size > 0) ?? null;
+
+  const errors: string[] = [];
+  if (!["bill", "payment", "expense"].includes(targetType)) errors.push("Choose what this file belongs to");
+  if (!targetId) errors.push("Choose the bill, payment or expense");
+  if (!(EVIDENCE_CATEGORIES as readonly string[]).includes(category)) errors.push("Choose a category");
+  if (!(file instanceof File)) errors.push("Choose a file or take a photo");
+  if (file instanceof File && file.size > MAX_EVIDENCE_BYTES) errors.push("File is larger than 15 MB");
+  if (errors.length) return fail(errors);
+
+  try {
+    const picked = file as File;
+    const bytes = new Uint8Array(await picked.arrayBuffer());
+    const mime = sniffEvidenceType(bytes);
+    if (!mime) return fail(["That file type is not allowed. Use PDF, JPG, PNG or XLSX."]);
+
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const exists =
+      targetType === "bill" ? snapshot.bills.some((b) => b.id === targetId)
+      : targetType === "payment" ? snapshot.payments.some((p) => p.id === targetId)
+      : snapshot.expenses.some((e) => e.id === targetId);
+    if (!exists) return fail(["The bill, payment or expense was not found"]);
+
+    const id = randomUUID();
+    const storagePath = evidenceStoragePath(companyId(), targetType, targetId, id, picked.name || "photo");
+    await store.putEvidence(storagePath, bytes, mime);
+    const now = new Date().toISOString();
+    const attachment: Attachment = {
+      id,
+      targetType,
+      targetId,
+      storagePath,
+      filename: picked.name || "photo.jpg",
+      mime,
+      sizeBytes: bytes.length,
+      sha256: sha256Hex(bytes),
+      category,
+      uploadedBy: user.email,
+      uploadedAt: now,
+    };
+    await store.addAttachment(attachment);
+    await store.audit({ actor: user.email, action: "attachment.upload", recordId: id, detail: { targetType, targetId, sha256: attachment.sha256 }, at: now });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: "Evidence saved and linked to the entry" };
+}
+
+/** Evidence is never deleted. Attempts are recorded so the trail shows them. */
+export async function attachmentDeleteAttemptAction(attachmentId: string): Promise<ActionState> {
+  const user = await member();
+  await getStore().audit({
+    actor: user.email,
+    action: "attachment.delete_attempt",
+    recordId: attachmentId,
+    detail: {},
+    at: new Date().toISOString(),
+  });
+  return fail(["Evidence cannot be deleted. Add a note to the entry instead."]);
+}
+
+/* ------------------------------------------------------------- reminders */
+
+/**
+ * Logs a WhatsApp reminder that the operator opened on their phone. The next reminder is due three days later.
+ */
+export async function logReminderAction(partyId: string, amountPaise: number): Promise<ActionState> {
+  const user = await member();
+  if (!partyId || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) return fail(["Invalid reminder"]);
+  try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const party = snapshot.parties.find((p) => p.id === partyId);
+    if (!party) return fail(["Party not found"]);
+    const sentAt = new Date().toISOString();
+    await store.addReminder({ id: randomUUID(), partyId, sentAt, outstandingPaise: amountPaise, channel: "whatsapp" });
+    await store.audit({ actor: user.email, action: "reminder.whatsapp", recordId: partyId, detail: { amount: amountPaise }, at: sentAt });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: "Reminder logged" };
+}
+
+/** Message text for a party's reminder, built on the server so the amount comes from the books. */
+export async function buildReminderText(partyId: string, amountPaise: number, invoiceNumbers: string[]): Promise<string> {
+  const store = getStore();
+  const party = (await store.snapshot()).parties.find((p) => p.id === partyId);
+  return reminderMessage({ partyName: party?.name ?? "", companyName: COMPANY.name, amountPaise, invoiceNumbers });
+}
+
+/* -------------------------------------------------------------------- ITC */
+
+export async function recordItcAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await member();
+  const billId = str(fd, "billId");
+  const status = str(fd, "status") as ItcStatus;
+  const note = str(fd, "note");
+  if (!ITC_STATUSES.includes(status)) return fail(["Choose a result"]);
+  try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const bill = snapshot.bills.find((b) => b.id === billId);
+    if (!bill) return fail(["Bill not found"]);
+    const updated = recordItcCheck(bill, status, todayIST(), note);
+    await store.updateBill(updated);
+    await store.audit({ actor: user.email, action: "itc.check", recordId: billId, detail: { status, note: updated.itcNote ?? null }, at: new Date().toISOString() });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: "ITC result saved" };
+}
