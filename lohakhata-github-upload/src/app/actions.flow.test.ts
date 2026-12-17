@@ -24,9 +24,9 @@ describe("server action flow", () => {
     const store = getStore();
     expect(store.kind).toBe("memory");
 
-    const cust = await createPartyAction(null, form({ name: "Rajdhani Builders", type: "customer", phone: "98765 43210", creditDays: "30" }));
+    const cust = await createPartyAction(null, form({ name: "Rajdhani Builders", type: "customer", phone: "98765 43210", creditDays: "30", openingAmount: "0", openingSide: "Dr" }));
     expect(cust.ok).toBe(true);
-    const supp = await createPartyAction(null, form({ name: "Shri Coke Traders", type: "supplier", gstin: "09ABCDE1234F1Z5", creditDays: "30" }));
+    const supp = await createPartyAction(null, form({ name: "Shri Coke Traders", type: "supplier", gstin: "09ABCDE1234F1Z5", creditDays: "30", openingAmount: "0", openingSide: "Cr" }));
     const opening = await importOpeningAction(null, form({ csv: "party,side,amount\nShri Coke Traders,Cr,1000" }));
     expect(opening.ok).toBe(true);
     expect(supp.ok).toBe(true);

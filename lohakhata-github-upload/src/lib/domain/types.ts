@@ -54,6 +54,7 @@ export interface Bill extends Approvable {
   itcStatus?: ItcStatus; // purchase bills only
   itcCheckedOn?: string;
   itcNote?: string;
+  description?: string; // free text: what the bill is for
   createdAt: string; // ISO timestamp
 }
 
@@ -69,6 +70,7 @@ export interface Payment extends Approvable {
   amountPaise: Paise;
   mode: PaymentMode;
   utr?: string; // bank reference, unique per bank account when present
+  description?: string; // free text: what the money was for
   fy: string;
   createdAt: string;
   /** Set on a reversing entry: the id of the original payment it undoes. Its amount counts negatively. */

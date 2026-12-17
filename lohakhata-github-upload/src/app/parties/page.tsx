@@ -1,75 +1,97 @@
+import Link from "next/link";
 import { getStore } from "@/lib/store";
 import { formatINR } from "@/lib/domain/money";
 import { createPartyAction } from "@/app/actions";
 import { ActionForm } from "@/components/ActionForm";
 import { Card, Empty, Field, inputClass } from "@/components/ui";
+import { getLang } from "@/lib/i18n/server";
+import { makeT } from "@/lib/i18n";
 
 export const dynamic = "force-dynamic";
 
 const TYPE_LABEL = { customer: "Customer", supplier: "Supplier", both: "Customer & supplier" } as const;
 
 export default async function PartiesPage() {
+  const lang = await getLang();
+  const t = makeT(lang);
   const snapshot = await getStore().snapshot();
   const parties = [...snapshot.parties].sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-2xl font-semibold">Parties</h1>
-        <p className="text-sm text-muted">Customers and suppliers. Phone numbers are used for WhatsApp payment reminders.</p>
+        <h1 className="text-2xl font-semibold">{t("party.title")}</h1>
+        <p className="text-sm text-muted">{t("party.subtitle")}</p>
       </header>
 
-      <Card title="Add a party">
-        <ActionForm action={createPartyAction} submitLabel="Save party">
+      <Card title={t("party.add")}>
+        <ActionForm action={createPartyAction} lang={lang} submitLabel={t("party.save")}>
           <div className="grid gap-4 md:grid-cols-2">
-            <Field label="Business name">
+            <Field label={t("party.name")}>
               <input name="name" required className={inputClass} />
             </Field>
-            <Field label="Type">
+            <Field label={t("party.typeLabel")}>
               <select name="type" defaultValue="customer" className={inputClass}>
-                <option value="customer">Customer</option>
-                <option value="supplier">Supplier</option>
+                <option value="customer">{t("bills.customer")}</option>
+                <option value="supplier">{t("bills.supplier")}</option>
                 <option value="both">Customer & supplier</option>
               </select>
             </Field>
-            <Field label="WhatsApp / mobile" hint="10 digits for India. Used for reminders.">
+            <Field label={t("party.whatsapp")} hint={t("party.whatsappHint")}>
               <input name="phone" inputMode="tel" className={inputClass} placeholder="9876543210" />
             </Field>
-            <Field label="GSTIN (optional)">
+            <Field label={t("common.gstin") + " (optional)"}>
               <input name="gstin" className={`${inputClass} font-mono uppercase`} maxLength={15} />
             </Field>
-            <Field label="Credit days">
-              <input name="creditDays" type="number" min={0} defaultValue={30} className={inputClass} />
+            <Field label={t("common.creditDays")}>
+              <select name="creditDays" defaultValue="30" className={inputClass}>
+                <option value="7">7 days</option>
+                <option value="15">15 days</option>
+                <option value="30">30 days</option>
+              </select>
+            </Field>
+            <Field label={t("party.openingAmount")} hint={t("party.openingHint")}>
+              <input name="openingAmount" required inputMode="decimal" className={inputClass} placeholder="0.00" />
+            </Field>
+            <Field label={t("party.openingSide")}>
+              <select name="openingSide" required defaultValue="Dr" className={inputClass}>
+                <option value="Dr">{t("party.sideDr")}</option>
+                <option value="Cr">{t("party.sideCr")}</option>
+              </select>
             </Field>
             <p className="text-xs text-muted md:col-span-2">
-              Opening balances are set on the <a className="text-accent underline" href="/opening">Opening balances</a> page, so each one is posted with its Capital entry.
+              The opening balance is posted with its Capital entry. Bulk opening balances can still be pasted on the <a className="text-accent underline" href="/opening">{t("nav.opening")}</a> page.
             </p>
           </div>
           <p className="text-xs text-muted">Dr = they owe you (receivable). Cr = you owe them (payable).</p>
         </ActionForm>
       </Card>
 
-      <Card title={`All parties (${parties.length})`}>
+      <Card title={`${t("party.all")} (${parties.length})`}>
         {parties.length === 0 ? (
-          <Empty>No parties yet.</Empty>
+          <Empty>{t("common.none")}</Empty>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="text-xs uppercase text-muted">
                 <tr>
-                  <th className="py-2 pr-3">Name</th>
-                  <th className="py-2 pr-3">Type</th>
-                  <th className="py-2 pr-3">Phone</th>
-                  <th className="py-2 pr-3">GSTIN</th>
-                  <th className="py-2 text-right">Opening</th>
+                  <th className="py-2 pr-3">{t("common.type")}</th>
+                  <th className="py-2 pr-3">{t("common.phone")}</th>
+                  <th className="py-2 pr-3">{t("common.gstin")}</th>
+                  <th className="py-2 text-right">{t("party.opening")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-subtle">
                 {parties.map((p) => (
                   <tr key={p.id}>
-                    <td className="py-2 pr-3">{p.name}</td>
-                    <td className="py-2 pr-3">{TYPE_LABEL[p.type]}</td>
-                    <td className="py-2 pr-3 tabular-nums">{p.phone ?? <span className="text-pending">Add phone</span>}</td>
+                    <td className="py-2 pr-3">
+                      <Link className="font-medium text-accent underline" href={`/parties/${p.id}`}>
+                        {p.name}
+                      </Link>
+                      <div className="text-xs text-muted sm:hidden">{TYPE_LABEL[p.type]}</div>
+                    </td>
+                    <td className="hidden py-2 pr-3 sm:table-cell">{TYPE_LABEL[p.type]}</td>
+                    <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{p.phone ?? <span className="text-pending">{t("party.addPhone")}</span>}</td>
                     <td className="py-2 pr-3 font-mono text-xs">{p.gstin ?? "—"}</td>
                     <td className="py-2 text-right tabular-nums">
                       {p.openingBalancePaise === 0

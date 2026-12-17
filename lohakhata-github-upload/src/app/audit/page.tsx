@@ -38,7 +38,7 @@ export default async function AuditPage() {
               <tbody className="divide-y divide-subtle">
                 {rows.map((r) => (
                   <tr key={r.id}>
-                    <td className="py-2 pr-3 tabular-nums">{new Date(r.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</td>
+                    <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{new Date(r.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</td>
                     <td className="py-2 pr-3">{r.actor}</td>
                     <td className="py-2 pr-3 font-mono">{r.action}</td>
                     <td className="py-2 pr-3 font-mono">{r.recordId.slice(0, 12)}</td>

@@ -104,6 +104,7 @@ export class SupabaseStore implements Store {
         itc_status: b.itcStatus ?? null,
         itc_checked_on: b.itcCheckedOn ?? null,
         itc_note: b.itcNote ?? null,
+        description: b.description ?? null,
         ...approvalColumns(b),
         created_at: b.createdAt,
       }).select(),
@@ -139,6 +140,7 @@ export class SupabaseStore implements Store {
         utr: p.utr ?? null,
         fy: p.fy,
         reversal_of: p.reversalOf ?? null,
+        description: p.description ?? null,
         ...approvalColumns(p),
         created_at: p.createdAt,
       }).select(),
@@ -313,6 +315,7 @@ function toBill(r: Row): Bill {
     itcStatus: (r.itc_status as Bill["itcStatus"]) ?? undefined,
     itcCheckedOn: (r.itc_checked_on as string | null) ?? undefined,
     itcNote: (r.itc_note as string | null) ?? undefined,
+    description: (r.description as string | null) ?? undefined,
     createdAt: String(r.created_at),
     ...approvalFrom(r),
   };
@@ -330,6 +333,7 @@ function toPayment(r: Row): Payment {
     fy: String(r.fy),
     createdAt: String(r.created_at),
     reversalOf: (r.reversal_of as string | null) ?? undefined,
+    description: (r.description as string | null) ?? undefined,
     ...approvalFrom(r),
   };
 }

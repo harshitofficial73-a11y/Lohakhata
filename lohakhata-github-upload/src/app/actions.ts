@@ -25,7 +25,7 @@ import {
   type PaymentKind,
   type PaymentMode,
 } from "@/lib/domain/types";
-import { sniffEvidenceType, sha256Hex, evidenceStoragePath, MAX_EVIDENCE_BYTES } from "@/lib/evidence";
+import { sniffEvidenceType, sha256Hex, evidenceStoragePath, MAX_EVIDENCE_BYTES, type EvidenceMime } from "@/lib/evidence";
 import { COMPANY } from "@/config/company";
 
 export interface ActionState {
@@ -35,6 +35,9 @@ export interface ActionState {
   warnings?: string[];
   needsConfirm?: boolean;
 }
+
+/** Credit periods offered on the party form. */
+const CREDIT_DAY_OPTIONS = [7, 15, 30] as const;
 
 const PAYMENT_MODES: PaymentMode[] = ["NEFT", "RTGS", "IMPS", "UPI", "Cheque", "Cash", "Other"];
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
@@ -63,9 +66,62 @@ async function member(): Promise<CurrentUser> {
 
 /** Refreshes every page that shows book data after a write. */
 function revalidateAll() {
-  for (const path of ["/", "/bills", "/payments", "/expenses", "/approvals", "/reminders", "/itc", "/parties", "/reports", "/evidence", "/opening", "/audit"]) {
+  for (const path of ["/", "/bills", "/payments", "/expenses", "/approvals", "/reminders", "/itc", "/parties", "/bank", "/reports", "/evidence", "/opening", "/audit"]) {
     revalidatePath(path);
   }
+}
+
+/** A file or camera photo that came with an entry form, already checked and read. */
+interface PendingEvidence {
+  file: File;
+  bytes: Uint8Array;
+  mime: EvidenceMime;
+  category: string;
+}
+
+/**
+ * Reads the optional file or camera photo from an entry form. Returns null when nothing was attached,
+ * the checked file, or an error message. Runs before the entry is saved so a bad file stops the save.
+ */
+async function pendingEvidence(fd: FormData): Promise<PendingEvidence | string | null> {
+  const file = [fd.get("file"), fd.get("photo")].find((f): f is File => f instanceof File && f.size > 0) ?? null;
+  if (!file) return null;
+  if (file.size > MAX_EVIDENCE_BYTES) return "Attached file is larger than 15 MB";
+  const category = str(fd, "evidenceCategory") || "Other";
+  if (!(EVIDENCE_CATEGORIES as readonly string[]).includes(category)) return "Choose a category for the attached file";
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const mime = sniffEvidenceType(bytes);
+  if (!mime) return "Attached file type is not allowed. Use PDF, JPG, PNG or XLSX.";
+  return { file, bytes, mime, category };
+}
+
+/** Saves a checked file to the evidence store and links it to one bill, payment or expense. */
+async function storeEvidence(
+  store: ReturnType<typeof getStore>,
+  user: CurrentUser,
+  targetType: Attachment["targetType"],
+  targetId: string,
+  ev: PendingEvidence,
+) {
+  const id = randomUUID();
+  const storagePath = evidenceStoragePath(companyId(), targetType, targetId, id, ev.file.name || "photo");
+  await store.putEvidence(storagePath, ev.bytes, ev.mime);
+  const now = new Date().toISOString();
+  const attachment: Attachment = {
+    id,
+    targetType,
+    targetId,
+    storagePath,
+    filename: ev.file.name || "photo.jpg",
+    mime: ev.mime,
+    sizeBytes: ev.bytes.length,
+    sha256: sha256Hex(ev.bytes),
+    category: ev.category,
+    uploadedBy: user.email,
+    uploadedAt: now,
+  };
+  await store.addAttachment(attachment);
+  await store.audit({ actor: user.email, action: "attachment.upload", recordId: id, detail: { targetType, targetId, sha256: attachment.sha256 }, at: now });
 }
 
 /* ----------------------------------------------------------------- parties */
@@ -77,21 +133,40 @@ export async function createPartyAction(_prev: ActionState | null, fd: FormData)
   const phone = str(fd, "phone").replace(/[\s+-]/g, "");
   const gstin = str(fd, "gstin").toUpperCase();
   const creditDays = Number(str(fd, "creditDays") || "0");
+  const openingRaw = str(fd, "openingAmount");
+  const openingSide = str(fd, "openingSide");
 
   const errors: string[] = [];
   if (!name) errors.push("Party name is required");
   if (!["customer", "supplier", "both"].includes(type)) errors.push("Choose customer, supplier or both");
   if (phone && !/^\d{10,13}$/.test(phone)) errors.push("Phone must be 10 digits (with country code if not Indian)");
   if (gstin && !/^[0-9A-Z]{15}$/.test(gstin)) errors.push("GSTIN must be 15 characters");
-  if (!Number.isInteger(creditDays) || creditDays < 0) errors.push("Credit days must be a whole number");
+  if (!(CREDIT_DAY_OPTIONS as readonly number[]).includes(creditDays)) errors.push("Choose credit days: 7, 15 or 30");
+  if (!openingRaw) errors.push("Opening balance is required. Enter 0 if there is none.");
+  if (openingSide !== "Dr" && openingSide !== "Cr") errors.push("Choose Dr (they owe you) or Cr (you owe them)");
+  let openingAmount = 0;
+  if (openingRaw) {
+    try {
+      openingAmount = parseRupeesToPaise(openingRaw);
+    } catch (e) {
+      errors.push(errMessage(e));
+    }
+  }
   if (errors.length) return fail(errors);
 
-  // Opening balances are not set here. Admins set them through the Opening balances import.
-  const party: Party = { id: randomUUID(), name, type, phone: phone || undefined, gstin: gstin || undefined, creditDays, openingBalancePaise: 0 };
+  // Same rule as the Opening balances import: Dr is a receivable (positive), Cr a payable (negative).
+  const openingBalancePaise = openingSide === "Dr" ? openingAmount : -openingAmount;
+  const party: Party = { id: randomUUID(), name, type, phone: phone || undefined, gstin: gstin || undefined, creditDays, openingBalancePaise };
   try {
     const store = getStore();
     await store.addParty(party);
-    await store.audit({ actor: user.email, action: "party.create", recordId: party.id, detail: { name }, at: new Date().toISOString() });
+    await store.audit({
+      actor: user.email,
+      action: "party.create",
+      recordId: party.id,
+      detail: { name, opening: openingBalancePaise, creditDays },
+      at: new Date().toISOString(),
+    });
   } catch (e) {
     return fail([errMessage(e)]);
   }
@@ -112,6 +187,7 @@ export async function createBillAction(_prev: ActionState | null, fd: FormData):
   const rate = Number(str(fd, "gstRate"));
   const interState = isOn(fd, "interState");
   const confirm = isOn(fd, "confirmWarnings");
+  const description = str(fd, "description");
 
   const errors: string[] = [];
   if (kind !== "sale" && kind !== "purchase") errors.push("Bill type is missing");
@@ -123,6 +199,8 @@ export async function createBillAction(_prev: ActionState | null, fd: FormData):
   }
   if (!Number.isFinite(rate) || rate < 0 || rate > 100) errors.push("Choose a GST rate");
   if (errors.length) return fail(errors);
+  const evidence = await pendingEvidence(fd);
+  if (typeof evidence === "string") return fail([evidence]);
 
   let taxablePaise: number;
   try {
@@ -144,6 +222,7 @@ export async function createBillAction(_prev: ActionState | null, fd: FormData):
     cgstPaise: interState ? 0 : half,
     sgstPaise: interState ? 0 : half,
     igstPaise: interState ? totalTax : 0,
+    description: description || undefined,
   };
 
   try {
@@ -165,6 +244,7 @@ export async function createBillAction(_prev: ActionState | null, fd: FormData):
     }
 
     await store.addBill(bill);
+    if (evidence) await storeEvidence(store, user, "bill", bill.id, evidence);
     await store.audit({
       actor: user.email,
       action: `${kind}.create`,
@@ -195,6 +275,7 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
   const amountRaw = str(fd, "amount");
   const mode = str(fd, "mode") as PaymentMode;
   const utr = str(fd, "utr");
+  const description = str(fd, "description");
   const confirm = isOn(fd, "confirmWarnings");
 
   const errors: string[] = [];
@@ -207,6 +288,8 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
     errors.push(errMessage(e));
   }
   if (errors.length) return fail(errors);
+  const evidence = await pendingEvidence(fd);
+  if (typeof evidence === "string") return fail([evidence]);
 
   let amountPaise: number;
   try {
@@ -233,6 +316,7 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
       amountPaise,
       mode,
       utr: utr || undefined,
+      description: description || undefined,
       fy: financialYearOf(date),
       createdAt: now,
       ...initialApproval(user.email, user.role === "admin", now),
@@ -244,6 +328,7 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
     }
 
     await store.addPayment(payment);
+    if (evidence) await storeEvidence(store, user, "payment", payment.id, evidence);
     await store.audit({
       actor: user.email,
       action: `${kind}.create`,
@@ -267,7 +352,7 @@ export async function createExpenseAction(_prev: ActionState | null, fd: FormDat
   const payee = str(fd, "payee");
   const amountRaw = str(fd, "amount");
   const mode = str(fd, "mode") as PaymentMode;
-  const note = str(fd, "note");
+  const note = str(fd, "description");
 
   const errors: string[] = [];
   if (!(EXPENSE_CATEGORIES as readonly string[]).includes(category)) errors.push("Choose an expense category");
@@ -279,6 +364,8 @@ export async function createExpenseAction(_prev: ActionState | null, fd: FormDat
     errors.push(errMessage(e));
   }
   if (errors.length) return fail(errors);
+  const evidence = await pendingEvidence(fd);
+  if (typeof evidence === "string") return fail([evidence]);
 
   let amountPaise: number;
   try {
@@ -302,8 +389,10 @@ export async function createExpenseAction(_prev: ActionState | null, fd: FormDat
       createdAt: now,
       ...initialApproval(user.email, user.role === "admin", now),
     };
-    await getStore().addExpense(expense);
-    await getStore().audit({ actor: user.email, action: "expense.create", recordId: expense.id, detail: { category, amount: amountPaise, approval: expense.approval }, at: now });
+    const store = getStore();
+    await store.addExpense(expense);
+    if (evidence) await storeEvidence(store, user, "expense", expense.id, evidence);
+    await store.audit({ actor: user.email, action: "expense.create", recordId: expense.id, detail: { category, amount: amountPaise, approval: expense.approval }, at: now });
   } catch (e) {
     return fail([errMessage(e)]);
   }
@@ -471,25 +560,7 @@ export async function uploadEvidenceAction(_prev: ActionState | null, fd: FormDa
       : snapshot.expenses.some((e) => e.id === targetId);
     if (!exists) return fail(["The bill, payment or expense was not found"]);
 
-    const id = randomUUID();
-    const storagePath = evidenceStoragePath(companyId(), targetType, targetId, id, picked.name || "photo");
-    await store.putEvidence(storagePath, bytes, mime);
-    const now = new Date().toISOString();
-    const attachment: Attachment = {
-      id,
-      targetType,
-      targetId,
-      storagePath,
-      filename: picked.name || "photo.jpg",
-      mime,
-      sizeBytes: bytes.length,
-      sha256: sha256Hex(bytes),
-      category,
-      uploadedBy: user.email,
-      uploadedAt: now,
-    };
-    await store.addAttachment(attachment);
-    await store.audit({ actor: user.email, action: "attachment.upload", recordId: id, detail: { targetType, targetId, sha256: attachment.sha256 }, at: now });
+    await storeEvidence(store, user, targetType, targetId, { file: picked, bytes, mime, category });
   } catch (e) {
     return fail([errMessage(e)]);
   }

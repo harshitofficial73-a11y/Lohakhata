@@ -5,6 +5,8 @@ import { financialYearOf, todayIST } from "@/lib/domain/dates";
 import { formatINR } from "@/lib/domain/money";
 import { ITC_STATUS_LABEL } from "@/lib/domain/itc";
 import { Card, Kpi, BarList, Empty, Money } from "@/components/ui";
+import { getLang } from "@/lib/i18n/server";
+import { makeT } from "@/lib/i18n";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +14,8 @@ const lakh = (paise: number) => formatINR(paise);
 
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ fy?: string }> }) {
   const sp = await searchParams;
+  const lang = await getLang();
+  const t = makeT(lang);
   const today = todayIST();
   const snapshot = await getStore().snapshot();
   const currentFy = financialYearOf(today);
@@ -25,12 +29,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Dashboard</h1>
-          <p className="text-sm text-muted">Figures come from posted entries. FY runs 1 April to 31 March.</p>
+          <h1 className="text-2xl font-semibold">{t("dash.title")}</h1>
+          <p className="text-sm text-muted">{t("dash.subtitle")}</p>
         </div>
         <form method="get" className="flex items-end gap-2">
           <label className="text-sm">
-            <span className="mb-1 block text-muted">Financial year</span>
+            <span className="mb-1 block text-muted">{t("dash.fy")}</span>
             <select name="fy" defaultValue={fy} className="rounded-md border border-control bg-card px-3 py-2 text-sm">
               {fys.map((f) => (
                 <option key={f} value={f}>
@@ -39,31 +43,31 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               ))}
             </select>
           </label>
-          <button className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white">Apply</button>
+          <button className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white">{t("dash.apply")}</button>
         </form>
       </header>
 
       {!hasData ? (
         <Empty>
-          No entries yet. Add parties, then record sales, purchases and payments. Everything on this page fills in from those.
+          {t("dash.empty")}
         </Empty>
       ) : null}
 
       <section aria-label="Key figures" className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Kpi label="Sales (taxable)" value={lakh(d.salesPaise)} hint={`FY ${fy}`} tone="in" />
-        <Kpi label="Purchases (taxable)" value={lakh(d.purchasesPaise)} hint={`FY ${fy}`} tone="out" />
-        <Kpi label="Gross profit" value={<Money paise={d.grossProfitPaise} signed />} hint="Sales less purchases" />
-        <Kpi label="Net profit" value={<Money paise={d.netProfitPaise} signed />} hint={`After ${lakh(d.expensesPaise)} of expenses`} />
-        <Kpi label="Pending approvals" value={d.pendingApprovals} hint="Waiting for an admin" tone="pending" />
-        <Kpi label="Bank balance" value={<Money paise={d.bankPaise} signed />} hint="All accounts (posted)" />
-        <Kpi label="Receivables" value={lakh(d.receivablesPaise)} hint="Customers owe you" tone="in" />
-        <Kpi label="Payables" value={lakh(d.payablesPaise)} hint="You owe suppliers" tone="out" />
-        <Kpi label="Reminders due" value={d.remindersDueCount} hint="Customers to chase today" tone="pending" />
-        <Kpi label="ITC at risk" value={lakh(d.itcAtRiskPaise)} hint="Not available or mismatched" tone="out" />
+        <Kpi label={t("dash.salesTaxable")} value={lakh(d.salesPaise)} hint={`FY ${fy}`} tone="in" />
+        <Kpi label={t("dash.purchasesTaxable")} value={lakh(d.purchasesPaise)} hint={`FY ${fy}`} tone="out" />
+        <Kpi label={t("dash.grossProfit")} value={<Money paise={d.grossProfitPaise} signed />} hint="Sales less purchases" />
+        <Kpi label={t("dash.netProfit")} value={<Money paise={d.netProfitPaise} signed />} hint={`After ${lakh(d.expensesPaise)} of expenses`} />
+        <Kpi label={t("dash.pendingApprovals")} value={d.pendingApprovals} hint="Waiting for an admin" tone="pending" />
+        <Kpi label={t("dash.bankBalance")} value={<Money paise={d.bankPaise} signed />} hint="All accounts (posted)" />
+        <Kpi label={t("dash.receivables")} value={lakh(d.receivablesPaise)} hint="Customers owe you" tone="in" />
+        <Kpi label={t("dash.payables")} value={lakh(d.payablesPaise)} hint="You owe suppliers" tone="out" />
+        <Kpi label={t("dash.remindersDue")} value={d.remindersDueCount} hint="Customers to chase today" tone="pending" />
+        <Kpi label={t("dash.itcAtRisk")} value={lakh(d.itcAtRiskPaise)} hint="Not available or mismatched" tone="out" />
       </section>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Monthly sales and purchases" action={<span className="text-xs text-muted">taxable value</span>}>
+        <Card title={t("dash.monthly")} action={<span className="text-xs text-muted">taxable value</span>}>
           {d.monthly.length === 0 ? (
             <Empty>No bills in this year yet.</Empty>
           ) : (
@@ -86,7 +90,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           )}
         </Card>
 
-        <Card title="Receivable ageing" action={<Link href="/reminders" className="text-sm text-accent">Reminders</Link>}>
+        <Card title={t("dash.ageing")} action={<Link href="/reminders" className="text-sm text-accent">Reminders</Link>}>
           <BarList
             rows={(Object.entries(d.ageingReceivables) as Array<[string, number]>).map(([label, value]) => ({
               label: `${label} days`,
@@ -98,7 +102,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <p className="mt-3 text-xs text-muted">Days past due date, across all customers.</p>
         </Card>
 
-        <Card title="Pending customer payments" action={<Link href="/reminders" className="text-sm text-accent">Open reminders</Link>}>
+        <Card title={t("dash.pendingCustomer")} action={<Link href="/reminders" className="text-sm text-accent">Open reminders</Link>}>
           {d.customerOutstanding.length === 0 ? (
             <Empty>No customer balances outstanding.</Empty>
           ) : (
@@ -113,7 +117,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           )}
         </Card>
 
-        <Card title="ITC position" action={<Link href="/itc" className="text-sm text-accent">ITC tracker</Link>}>
+        <Card title={t("dash.itcPosition")} action={<Link href="/itc" className="text-sm text-accent">ITC tracker</Link>}>
           <dl className="grid grid-cols-2 gap-3 text-sm">
             <div>
               <dt className="text-muted">{ITC_STATUS_LABEL.available}</dt>

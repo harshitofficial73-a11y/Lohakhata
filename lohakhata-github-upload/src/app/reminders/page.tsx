@@ -78,8 +78,8 @@ export default async function RemindersPage() {
                     <td className="py-2 pr-3 text-right tabular-nums text-receipt">{formatINR(r.outstandingPaise)}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">{r.daysOverdue}</td>
                     <td className="py-2 pr-3 font-mono text-xs">{r.invoiceNumbers.slice(0, 3).join(", ")}</td>
-                    <td className="py-2 pr-3 tabular-nums">{r.lastSentOn ?? "Never"}</td>
-                    <td className="py-2 pr-3 tabular-nums">{r.isDue ? <span className="text-pending">Due now</span> : r.nextDueOn}</td>
+                    <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{r.lastSentOn ?? "Never"}</td>
+                    <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{r.isDue ? <span className="text-pending">Due now</span> : r.nextDueOn}</td>
                     <td className="py-2 text-right">
                       {r.href ? (
                         <ReminderLink href={r.href} partyId={r.partyId} amountPaise={r.outstandingPaise} />

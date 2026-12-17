@@ -4,11 +4,15 @@ import { EVIDENCE_CATEGORIES } from "@/lib/domain/types";
 import { uploadEvidenceAction } from "@/app/actions";
 import { ActionForm } from "@/components/ActionForm";
 import { Card, Empty, Field, inputClass } from "@/components/ui";
+import { getLang } from "@/lib/i18n/server";
+import { makeT } from "@/lib/i18n";
 
 export const dynamic = "force-dynamic";
 
 export default async function EvidencePage({ searchParams }: { searchParams: Promise<{ target?: string }> }) {
   const sp = await searchParams;
+  const lang = await getLang();
+  const t = makeT(lang);
   const snapshot = await getStore().snapshot();
   const store = getStore();
 
@@ -28,20 +32,20 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-2xl font-semibold">Evidence</h1>
+        <h1 className="text-2xl font-semibold">{t("evp.title")}</h1>
         <p className="text-sm text-muted">
           Attach the invoice, payment screenshot or bill to the entry it proves. Use the camera on a phone to photograph paper bills.
           Files are checked by their content (PDF, JPG, PNG or XLSX, up to 15 MB) and are never deleted.
         </p>
       </header>
 
-      <Card title="Attach a file">
+      <Card title={t("ev.attachFile")}>
         {targets.length === 0 ? (
           <Empty>Record a bill, payment or expense first. Evidence attaches to one of them.</Empty>
         ) : (
-          <ActionForm action={uploadEvidenceAction} submitLabel="Upload evidence">
+          <ActionForm action={uploadEvidenceAction} lang={lang} submitLabel="Upload evidence">
             <div className="grid gap-4 md:grid-cols-2">
-              <Field label="Attach to">
+              <Field label={t("evp.attachTo")}>
                 <select name="target" required defaultValue={sp.target ?? ""} className={inputClass}>
                   <option value="" disabled>
                     Choose…
@@ -53,7 +57,7 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
                   ))}
                 </select>
               </Field>
-              <Field label="Category">
+              <Field label={t("ev.type")}>
                 <select name="category" defaultValue="Other" className={inputClass}>
                   {EVIDENCE_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
@@ -62,10 +66,10 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
                   ))}
                 </select>
               </Field>
-              <Field label="File or photo">
+              <Field label={t("evp.file")}>
                 <input name="file" type="file" accept="application/pdf,image/jpeg,image/png,.xlsx" className="block w-full text-sm" />
               </Field>
-              <Field label="Or take a photo now (phone)">
+              <Field label={t("ev.photo")}>
                 <input name="photo" type="file" accept="image/*" capture="environment" className="block w-full text-sm" />
               </Field>
             </div>
@@ -87,7 +91,7 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
                   </div>
                 </div>
                 <a href={url} target="_blank" rel="noopener noreferrer" className="text-accent underline">
-                  Open
+                  {t("common.open")}
                 </a>
               </li>
             ))}

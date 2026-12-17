@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState, useEffect, useRef, type ReactNode } from "react";
+import { useActionState, useEffect, useRef, useTransition, type ReactNode } from "react";
 import type { ActionState } from "@/app/actions";
+import { makeT, type Lang } from "@/lib/i18n";
 
 type Action = (prev: ActionState | null, fd: FormData) => Promise<ActionState>;
 
@@ -13,20 +14,32 @@ export function ActionForm({
   action,
   submitLabel,
   children,
+  lang = "en",
 }: {
   action: Action;
   submitLabel: string;
   children: ReactNode;
+  lang?: Lang;
 }) {
+  const t = makeT(lang);
   const [state, formAction, pending] = useActionState<ActionState | null, FormData>(action, null);
   const formRef = useRef<HTMLFormElement>(null);
+  const [, startTransition] = useTransition();
+
+  // React clears a form after a form action finishes, which wipes what the person typed when a
+  // check fails. Submitting through onSubmit keeps the values, and the reset below runs only on success.
+  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    startTransition(() => formAction(fd));
+  }
 
   useEffect(() => {
     if (state?.ok) formRef.current?.reset();
   }, [state]);
 
   return (
-    <form ref={formRef} action={formAction} className="space-y-4" noValidate>
+    <form ref={formRef} onSubmit={onSubmit} className="space-y-4" noValidate>
       {children}
 
       {state && !state.ok && state.errors?.length ? (
@@ -48,7 +61,7 @@ export function ActionForm({
           </ul>
           <label className="mt-2 flex items-center gap-2 text-ink">
             <input type="checkbox" name="confirmWarnings" className="h-4 w-4 accent-accent" />
-            Yes, save it anyway
+            {t("common.saveAnyway")}
           </label>
         </div>
       ) : null}
@@ -64,7 +77,7 @@ export function ActionForm({
         disabled={pending}
         className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
       >
-        {pending ? "Saving…" : submitLabel}
+        {pending ? t("common.saving") : submitLabel}
       </button>
     </form>
   );

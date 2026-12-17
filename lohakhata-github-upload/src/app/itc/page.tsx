@@ -69,7 +69,7 @@ export default async function ItcPage() {
                     <td className="py-2 pr-3 text-right tabular-nums text-receipt">{s.available}</td>
                     <td className="py-2 pr-3 text-right tabular-nums text-payment">{s.notAvailable}</td>
                     <td className="py-2 pr-3 text-right tabular-nums text-payment">{s.mismatch}</td>
-                    <td className="py-2 text-right tabular-nums">{s.uploadRatePct === null ? "—" : `${s.uploadRatePct}%`}</td>
+                    <td className="whitespace-nowrap py-2 text-right tabular-nums">{s.uploadRatePct === null ? "—" : `${s.uploadRatePct}%`}</td>
                   </tr>
                 ))}
               </tbody>
