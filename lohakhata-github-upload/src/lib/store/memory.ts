@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import type { AuditRow, Attachment, Bill, DataSnapshot, Expense, Party, Payment, ReminderLog } from "../domain/types";
+import type { AuditRow, Attachment, AttachmentTarget, Bill, DataSnapshot, Expense, Party, Payment, ReminderLog } from "../domain/types";
 import type { Store } from "./types";
 
 interface MemoryState extends DataSnapshot {
@@ -33,6 +33,13 @@ function replaceById<T extends { id: string }>(list: T[], item: T, label: string
   list[i] = item;
 }
 
+/** Removes one record by id, or throws if it is missing. */
+function removeById<T extends { id: string }>(list: T[], id: string, label: string) {
+  const i = list.findIndex((x) => x.id === id);
+  if (i < 0) throw new Error(`${label} not found`);
+  list.splice(i, 1);
+}
+
 /** In-memory store. Data is lost on restart; use SupabaseStore for real books. */
 export class MemoryStore implements Store {
   readonly kind = "memory" as const;
@@ -40,7 +47,7 @@ export class MemoryStore implements Store {
   async snapshot(): Promise<DataSnapshot> {
     const s = state();
     return {
-      parties: [...s.parties],
+      parties: s.parties.filter((p) => p.approval === "approved"),
       bills: [...s.bills],
       payments: [...s.payments],
       expenses: [...s.expenses],
@@ -61,12 +68,24 @@ export class MemoryStore implements Store {
     replaceById(state().parties, party, "Party");
   }
 
+  async listUnapprovedParties(): Promise<Party[]> {
+    return state().parties.filter((p) => p.approval !== "approved");
+  }
+
+  async deleteParty(id: string): Promise<void> {
+    removeById(state().parties, id, "Party");
+  }
+
   async addBill(bill: Bill): Promise<void> {
     state().bills.push(bill);
   }
 
   async updateBill(bill: Bill): Promise<void> {
     replaceById(state().bills, bill, "Bill");
+  }
+
+  async deleteBill(id: string): Promise<void> {
+    removeById(state().bills, id, "Bill");
   }
 
   async addPayment(payment: Payment): Promise<void> {
@@ -77,6 +96,10 @@ export class MemoryStore implements Store {
     replaceById(state().payments, payment, "Payment");
   }
 
+  async deletePayment(id: string): Promise<void> {
+    removeById(state().payments, id, "Payment");
+  }
+
   async addExpense(expense: Expense): Promise<void> {
     state().expenses.push(expense);
   }
@@ -85,8 +108,17 @@ export class MemoryStore implements Store {
     replaceById(state().expenses, expense, "Expense");
   }
 
+  async deleteExpense(id: string): Promise<void> {
+    removeById(state().expenses, id, "Expense");
+  }
+
   async addAttachment(attachment: Attachment): Promise<void> {
     state().attachments.push(attachment);
+  }
+
+  async deleteAttachmentsFor(targetType: AttachmentTarget, targetId: string): Promise<void> {
+    const s = state();
+    s.attachments = s.attachments.filter((a) => !(a.targetType === targetType && a.targetId === targetId));
   }
 
   async putEvidence(storagePath: string, bytes: Uint8Array, mime: string): Promise<void> {

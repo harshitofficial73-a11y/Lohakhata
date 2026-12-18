@@ -10,8 +10,8 @@ import type { DataSnapshot, Party, Payment } from "./types";
 
 const NOW = "2026-12-16T12:55:00.000Z";
 
-const customer: Party = { id: "c1", name: "Rajdhani Builders", type: "customer", phone: "9876543210", creditDays: 30, openingBalancePaise: 0 };
-const supplier: Party = { id: "s1", name: "Shri Coke Traders", type: "supplier", gstin: "09ABCDE1234F1Z5", creditDays: 30, openingBalancePaise: 0 };
+const customer: Party = { id: "c1", name: "Rajdhani Builders", type: "customer", phone: "9876543210", creditDays: 30, openingBalancePaise: 0 , approval: "approved", createdBy: "test"};
+const supplier: Party = { id: "s1", name: "Shri Coke Traders", type: "supplier", gstin: "09ABCDE1234F1Z5", creditDays: 30, openingBalancePaise: 0 , approval: "approved", createdBy: "test"};
 
 function sale(id: string, number: string, date: string, dueDate: string, taxable: number, cgst = 0, igst = 0) {
   return buildBill(id, { kind: "sale", number, date, dueDate, partyId: customer.id, taxablePaise: taxable, cgstPaise: cgst, sgstPaise: cgst, igstPaise: igst }, NOW);

@@ -4,7 +4,7 @@ import type { DataSnapshot } from "./types";
 
 const base: DataSnapshot = {
   parties: [
-    { id: "c1", name: "Anil Construction", type: "customer", creditDays: 30, openingBalancePaise: 100000 },
+    { id: "c1", name: "Anil Construction", type: "customer", creditDays: 30, openingBalancePaise: 100000 , approval: "approved", createdBy: "test"},
   ],
   bills: [
     {

@@ -54,6 +54,7 @@ export interface BillInput {
   sgstPaise: Paise;
   igstPaise: Paise;
   description?: string;
+  deliveryLocation?: string;
 }
 
 /**
@@ -109,6 +110,7 @@ export function buildBill(
     igstPaise: input.igstPaise,
     totalPaise,
     description: input.description?.trim() || undefined,
+    deliveryLocation: input.deliveryLocation?.trim() || undefined,
     itcStatus: input.kind === "purchase" ? "unchecked" : undefined,
     createdAt,
     ...initialApproval(who.actor, who.isAdmin, createdAt),

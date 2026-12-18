@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getStore } from "@/lib/store";
 import { formatINR } from "@/lib/domain/money";
 import { createPartyAction } from "@/app/actions";
+import { getCurrentUser } from "@/lib/auth/session";
 import { ActionForm } from "@/components/ActionForm";
 import { Card, Empty, Field, inputClass } from "@/components/ui";
 import { getLang } from "@/lib/i18n/server";
@@ -14,15 +15,38 @@ const TYPE_LABEL = { customer: "Customer", supplier: "Supplier", both: "Customer
 export default async function PartiesPage() {
   const lang = await getLang();
   const t = makeT(lang);
-  const snapshot = await getStore().snapshot();
+  const store = getStore();
+  const snapshot = await store.snapshot();
+  const user = await getCurrentUser();
+  const isAdmin = user?.role === "admin";
   const parties = [...snapshot.parties].sort((a, b) => a.name.localeCompare(b.name));
+  // Parties waiting for approval are kept out of the snapshot, so they are read separately.
+  const waiting = (await store.listUnapprovedParties()).filter((p) => isAdmin || p.createdBy === user?.email);
 
   return (
     <div className="space-y-6">
       <header>
         <h1 className="text-2xl font-semibold">{t("party.title")}</h1>
-        <p className="text-sm text-muted">{t("party.subtitle")}</p>
+        <p className="text-sm text-muted">
+          {t("party.subtitle")}
+          {isAdmin ? null : " A party you add waits for admin approval and is usable in bills and payments only after approval."}
+        </p>
       </header>
+
+      {waiting.length > 0 ? (
+        <Card title={`Waiting for approval (${waiting.length})`}>
+          <ul className="divide-y divide-subtle text-sm">
+            {waiting.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span>
+                  {p.name} <span className="text-xs text-muted">· {TYPE_LABEL[p.type]} · by {p.createdBy}</span>
+                </span>
+                <span className="text-xs text-pending">Pending approval</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
 
       <Card title={t("party.add")}>
         <ActionForm action={createPartyAction} lang={lang} submitLabel={t("party.save")}>

@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { approveAction } from "@/app/actions";
 
 /** One-click approval. The server checks the approver is an admin and posts the entry to the books. */
-export function ApproveButton({ kind, id }: { kind: "bill" | "payment" | "expense"; id: string }) {
+export function ApproveButton({ kind, id }: { kind: "bill" | "payment" | "expense" | "party"; id: string }) {
   const [message, setMessage] = useState<string | null>(null);
   const [pending, start] = useTransition();
   return (

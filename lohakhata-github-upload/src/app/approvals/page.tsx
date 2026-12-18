@@ -12,13 +12,29 @@ const STATUS_TONE = { pending: "text-pending", approved: "text-receipt", rejecte
 
 export default async function ApprovalsPage() {
   const user = await getCurrentUser();
-  const snapshot = await getStore().snapshot();
+  const store = getStore();
+  const snapshot = await store.snapshot();
+  // Parties waiting for approval are not in the snapshot, so they are read separately.
+  const unapprovedParties = await store.listUnapprovedParties();
   const isAdmin = user?.role === "admin";
   const partyName = (id: string) => snapshot.parties.find((p) => p.id === id)?.name ?? "—";
 
   // Admins see everything waiting. Operators see their own entries and where each one stands.
-  type Row = { key: string; kind: "bill" | "payment" | "expense"; id: string; date: string; label: string; party: string; amount: number; approval: keyof typeof STATUS_LABEL; by: string; remark?: string };
+  type Row = { key: string; kind: "bill" | "payment" | "expense" | "party"; id: string; date: string; label: string; party: string; amount: number; approval: keyof typeof STATUS_LABEL; by: string; remark?: string };
+  const partyRows: Row[] = unapprovedParties.map((p) => ({
+    key: `q${p.id}`,
+    kind: "party" as const,
+    id: p.id,
+    date: (p.approvedAt ?? "").slice(0, 10) || "—",
+    label: `New party · ${p.type}${p.creditDays ? ` · ${p.creditDays} days credit` : ""}`,
+    party: p.name,
+    amount: Math.abs(p.openingBalancePaise),
+    approval: p.approval,
+    by: p.createdBy,
+    remark: p.remark,
+  }));
   const rows: Row[] = [
+    ...partyRows,
     ...snapshot.bills.map((b) => ({ key: `b${b.id}`, kind: "bill" as const, id: b.id, date: b.date, label: `${b.kind === "sale" ? "Sales" : "Purchase"} bill ${b.number}`, party: partyName(b.partyId), amount: b.totalPaise, approval: b.approval, by: b.createdBy, remark: b.remark })),
     ...snapshot.payments.map((p) => ({ key: `p${p.id}`, kind: "payment" as const, id: p.id, date: p.date, label: `${p.kind === "receipt" ? "Receipt" : "Payment"}${p.utr ? ` · UTR ${p.utr}` : ""}`, party: partyName(p.partyId), amount: p.amountPaise, approval: p.approval, by: p.createdBy, remark: p.remark })),
     ...snapshot.expenses.map((e) => ({ key: `e${e.id}`, kind: "expense" as const, id: e.id, date: e.date, label: `Expense · ${e.category}`, party: e.payee, amount: e.amountPaise, approval: e.approval, by: e.createdBy, remark: e.remark })),

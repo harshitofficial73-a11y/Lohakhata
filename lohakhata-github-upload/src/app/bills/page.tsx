@@ -6,8 +6,10 @@ import { ITC_STATUS_LABEL } from "@/lib/domain/itc";
 import { createBillAction } from "@/app/actions";
 import { ActionForm } from "@/components/ActionForm";
 import { EntryExtras } from "@/components/EntryExtras";
+import { DeleteButton } from "@/components/DeleteButton";
+import { BillAmountFields } from "@/components/BillAmountFields";
 import { Card, Empty, Field, inputClass } from "@/components/ui";
-import { GST_RATES, DEFAULT_GST_RATE } from "@/config/company";
+import { DEFAULT_GST_RATE } from "@/config/company";
 import { getLang } from "@/lib/i18n/server";
 import { makeT } from "@/lib/i18n";
 
@@ -80,23 +82,18 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
               <Field label={t("bills.dueDate")}>
                 <input name="dueDate" type="date" required defaultValue={addDays(today, 30)} className={inputClass} />
               </Field>
-              <Field label={t("bills.taxable")} hint="Before GST. Indian format is fine, e.g. 1,25,000">
-                <input name="taxable" required inputMode="decimal" className={inputClass} placeholder="0.00" />
-              </Field>
-              <Field label={t("bills.gstRate")}>
-                <select name="gstRate" defaultValue={String(DEFAULT_GST_RATE)} className={inputClass}>
-                  {GST_RATES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}%
-                    </option>
-                  ))}
-                </select>
-              </Field>
             </div>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="interState" className="h-5 w-5 accent-accent md:h-4 md:w-4" />
-              {t("bills.interState")}
-            </label>
+            <BillAmountFields
+              defaultRate={DEFAULT_GST_RATE}
+              taxableLabel={t("bills.taxable")}
+              gstLabel={t("bills.gstRate")}
+              interStateLabel={t("bills.interState")}
+            />
+            {isSale ? (
+              <Field label="Delivery location (optional)" hint="Free text, e.g. Plot 14, MIDC Bhosari, Pune">
+                <input name="deliveryLocation" className={inputClass} placeholder="Where the goods were delivered" />
+              </Field>
+            ) : null}
             <EntryExtras lang={lang} descriptionHint={isSale ? "What was sold, e.g. MS plates 12 mm, 3 tonnes" : "What was bought, e.g. HR coil 2 mm, 5 tonnes"} />
           </ActionForm>
         )}
@@ -120,6 +117,7 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
                   <th className="py-2 pr-3 text-right">{t("common.total")}</th>
                   <th className="py-2 pr-3">{t("common.status")}</th>
                   {isSale ? null : <th className="py-2">{t("bills.itc")}</th>}
+                  {isAdmin ? <th className="py-2 text-right">Admin</th> : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-subtle">
@@ -132,13 +130,26 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
                         {partyName(b.partyId)}
                       </a>
                     </td>
-                    <td className="py-2 pr-3 text-xs text-muted">{b.description ?? "—"}</td>
+                    <td className="py-2 pr-3 text-xs text-muted">
+                      {b.description ?? "—"}
+                      {b.deliveryLocation ? <div>Delivered to: {b.deliveryLocation}</div> : null}
+                    </td>
                     <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{b.dueDate}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">{formatINR(b.taxablePaise)}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">{formatINR(b.cgstPaise + b.sgstPaise + b.igstPaise)}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">{formatINR(b.totalPaise)}</td>
                     <td className="py-2 pr-3 text-xs">{t(STATUS_KEY[b.approval as keyof typeof STATUS_KEY] ?? "status.pending")}</td>
                     {isSale ? null : <td className="py-2 text-xs">{ITC_STATUS_LABEL[b.itcStatus ?? "unchecked"]}</td>}
+                    {isAdmin ? (
+                      <td className="py-2 text-right">
+                        <div className="flex flex-col items-end gap-2">
+                          <a className="rounded-md border border-control px-2 py-1 text-xs text-accent" href={`/edit/bill/${b.id}`}>
+                            Edit
+                          </a>
+                          <DeleteButton kind="bill" id={b.id} />
+                        </div>
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>

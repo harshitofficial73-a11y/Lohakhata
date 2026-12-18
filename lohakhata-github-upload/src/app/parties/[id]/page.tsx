@@ -3,7 +3,11 @@ import { notFound } from "next/navigation";
 import { getStore } from "@/lib/store";
 import { formatINR, drCr } from "@/lib/domain/money";
 import { partyBalance, partyLedger } from "@/lib/domain/ledgers";
-import { Card, Empty, Kpi } from "@/components/ui";
+import { Card, Empty, Field, Kpi, inputClass } from "@/components/ui";
+import { getCurrentUser } from "@/lib/auth/session";
+import { updatePartyAction } from "@/app/actions";
+import { ActionForm } from "@/components/ActionForm";
+import { DeleteButton } from "@/components/DeleteButton";
 import { getLang } from "@/lib/i18n/server";
 import { makeT } from "@/lib/i18n";
 
@@ -19,6 +23,7 @@ export default async function PartyDetailPage({ params }: { params: Promise<{ id
   const snapshot = await store.snapshot();
   const party = snapshot.parties.find((p) => p.id === id);
   if (!party) notFound();
+  const isAdmin = (await getCurrentUser())?.role === "admin";
 
   const balanceText = (paise: number) => (paise === 0 ? t("common.settled") : `${formatINR(Math.abs(paise))} ${drCr(paise)}`);
   const ledger = partyLedger(snapshot, id);
@@ -182,6 +187,55 @@ export default async function PartyDetailPage({ params }: { params: Promise<{ id
           </ul>
         )}
       </Card>
+
+      {isAdmin ? (
+        <Card title="Admin: edit party" action={<DeleteButton kind="party" id={party.id} label="Delete party" />}>
+          <ActionForm action={updatePartyAction} submitLabel="Save party" resetOnSuccess={false}>
+            <input type="hidden" name="id" value={party.id} />
+            <div className="grid gap-4 md:grid-cols-2">
+              <Field label={t("party.name")}>
+                <input name="name" required defaultValue={party.name} className={inputClass} />
+              </Field>
+              <Field label={t("party.typeLabel")}>
+                <select name="type" defaultValue={party.type} className={inputClass}>
+                  <option value="customer">{t("bills.customer")}</option>
+                  <option value="supplier">{t("bills.supplier")}</option>
+                  <option value="both">Customer & supplier</option>
+                </select>
+              </Field>
+              <Field label={t("party.whatsapp")}>
+                <input name="phone" inputMode="tel" defaultValue={party.phone ?? ""} className={inputClass} />
+              </Field>
+              <Field label={t("common.gstin") + " (optional)"}>
+                <input name="gstin" defaultValue={party.gstin ?? ""} maxLength={15} className={`${inputClass} font-mono uppercase`} />
+              </Field>
+              <Field label={t("common.creditDays")}>
+                <select name="creditDays" defaultValue={String(party.creditDays)} className={inputClass}>
+                  <option value="7">7 days</option>
+                  <option value="15">15 days</option>
+                  <option value="30">30 days</option>
+                </select>
+              </Field>
+              <Field label={t("party.openingAmount")} hint={t("party.openingHint")}>
+                <input
+                  name="openingAmount"
+                  required
+                  inputMode="decimal"
+                  defaultValue={(Math.abs(party.openingBalancePaise) / 100).toFixed(2)}
+                  className={inputClass}
+                />
+              </Field>
+              <Field label={t("party.openingSide")}>
+                <select name="openingSide" defaultValue={party.openingBalancePaise < 0 ? "Cr" : "Dr"} className={inputClass}>
+                  <option value="Dr">{t("party.sideDr")}</option>
+                  <option value="Cr">{t("party.sideCr")}</option>
+                </select>
+              </Field>
+            </div>
+            <p className="text-xs text-muted">Changing the party type is refused while it has bills or payments of the other kind.</p>
+          </ActionForm>
+        </Card>
+      ) : null}
     </div>
   );
 }

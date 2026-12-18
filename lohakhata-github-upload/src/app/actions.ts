@@ -126,8 +126,17 @@ async function storeEvidence(
 
 /* ----------------------------------------------------------------- parties */
 
-export async function createPartyAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
-  const user = await member();
+interface PartyValues {
+  name: string;
+  type: PartyType;
+  phone?: string;
+  gstin?: string;
+  creditDays: number;
+  openingBalancePaise: number;
+}
+
+/** Reads and checks the party form. Shared by create and edit. */
+function readPartyForm(fd: FormData): { errors: string[]; values?: PartyValues } {
   const name = str(fd, "name");
   const type = str(fd, "type") as PartyType;
   const phone = str(fd, "phone").replace(/[\s+-]/g, "");
@@ -152,11 +161,28 @@ export async function createPartyAction(_prev: ActionState | null, fd: FormData)
       errors.push(errMessage(e));
     }
   }
-  if (errors.length) return fail(errors);
+  if (errors.length) return { errors };
 
   // Same rule as the Opening balances import: Dr is a receivable (positive), Cr a payable (negative).
   const openingBalancePaise = openingSide === "Dr" ? openingAmount : -openingAmount;
-  const party: Party = { id: randomUUID(), name, type, phone: phone || undefined, gstin: gstin || undefined, creditDays, openingBalancePaise };
+  return {
+    errors: [],
+    values: { name, type, phone: phone || undefined, gstin: gstin || undefined, creditDays, openingBalancePaise },
+  };
+}
+
+/**
+ * Creates a party with its opening balance. Admin's party goes live at once. An operator's party waits
+ * for admin approval and does not reach the books, or the bill and payment forms, until approved.
+ */
+export async function createPartyAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await member();
+  const parsed = readPartyForm(fd);
+  if (!parsed.values) return fail(parsed.errors);
+  const v = parsed.values;
+  const isAdmin = user.role === "admin";
+  const now = new Date().toISOString();
+  const party: Party = { id: randomUUID(), ...v, ...initialApproval(user.email, isAdmin, now) };
   try {
     const store = getStore();
     await store.addParty(party);
@@ -164,20 +190,68 @@ export async function createPartyAction(_prev: ActionState | null, fd: FormData)
       actor: user.email,
       action: "party.create",
       recordId: party.id,
-      detail: { name, opening: openingBalancePaise, creditDays },
-      at: new Date().toISOString(),
+      detail: { name: v.name, opening: v.openingBalancePaise, creditDays: v.creditDays, approval: party.approval },
+      at: now,
     });
   } catch (e) {
     return fail([errMessage(e)]);
   }
   revalidateAll();
-  return { ok: true, message: `Saved ${name}` };
+  return {
+    ok: true,
+    message: isAdmin
+      ? `Saved ${v.name}`
+      : `Sent for approval: ${v.name}. It reaches the books only after an admin approves it.`,
+  };
+}
+
+/** Admin edits an approved party, including its opening balance. */
+export async function updatePartyAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await requireAdmin(await getCurrentUser());
+  const id = str(fd, "id");
+  const parsed = readPartyForm(fd);
+  if (!parsed.values) return fail(parsed.errors);
+  const v = parsed.values;
+  try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const existing = snapshot.parties.find((p) => p.id === id);
+    if (!existing) return fail(["Party not found"]);
+    if (snapshot.parties.some((p) => p.id !== id && p.name.toLowerCase() === v.name.toLowerCase())) {
+      return fail([`A party named "${v.name}" already exists`]);
+    }
+    // A party cannot change its role while entries depend on the old one.
+    const bills = snapshot.bills.filter((b) => b.partyId === id);
+    const payments = snapshot.payments.filter((p) => p.partyId === id);
+    if (v.type === "customer" && (bills.some((b) => b.kind === "purchase") || payments.some((p) => p.kind === "payment"))) {
+      return fail([`${existing.name} has supplier entries, so it must stay a supplier or both`]);
+    }
+    if (v.type === "supplier" && (bills.some((b) => b.kind === "sale") || payments.some((p) => p.kind === "receipt"))) {
+      return fail([`${existing.name} has customer entries, so it must stay a customer or both`]);
+    }
+    const at = new Date().toISOString();
+    await store.updateParty({ ...existing, ...v });
+    await store.audit({
+      actor: user.email,
+      action: "party.update",
+      recordId: id,
+      detail: { name: v.name, type: v.type, opening: v.openingBalancePaise, creditDays: v.creditDays },
+      at,
+    });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: "Party updated" };
 }
 
 /* ----------------------------------------------------------------- bills */
 
 export async function createBillAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
   const user = await member();
+  // A bill id in the form means an admin is correcting an existing bill.
+  const editId = str(fd, "id");
+  if (editId && user.role !== "admin") return fail(["Only admin can change an entry"]);
   const kind = str(fd, "kind") as BillKind;
   const number = str(fd, "number");
   const date = str(fd, "date");
@@ -223,39 +297,64 @@ export async function createBillAction(_prev: ActionState | null, fd: FormData):
     sgstPaise: interState ? 0 : half,
     igstPaise: interState ? totalTax : 0,
     description: description || undefined,
+    // Free text. Only sales bills record where the goods went.
+    deliveryLocation: kind === "sale" ? str(fd, "deliveryLocation") || undefined : undefined,
   };
 
   try {
     const store = getStore();
     const snapshot = await store.snapshot();
+    const existing = editId ? snapshot.bills.find((b) => b.id === editId) : undefined;
+    if (editId && !existing) return fail(["Bill not found"]);
+    if (existing && existing.kind !== kind) return fail(["A sales bill cannot become a purchase bill. Delete it and enter a new one."]);
     const party = snapshot.parties.find((p) => p.id === partyId);
     if (!party) return fail(["Choose a party"]);
     if (kind === "sale" && party.type === "supplier") return fail([`${party.name} is a supplier, not a customer`]);
     if (kind === "purchase" && party.type === "customer") return fail([`${party.name} is a customer, not a supplier`]);
 
-    const bill = buildBill(randomUUID(), input, new Date().toISOString(), {
+    const now = new Date().toISOString();
+    const built = buildBill(existing?.id ?? randomUUID(), input, existing?.createdAt ?? now, {
       actor: user.email,
       isAdmin: user.role === "admin",
     });
-    const dup = checkBillDuplicate({ kind, number: bill.number, partyId, fy: bill.fy, date, totalPaise: bill.totalPaise }, snapshot.bills);
+    // An edit keeps the entry's approval, original author and ITC check.
+    const bill: Bill = existing
+      ? {
+          ...built,
+          approval: existing.approval,
+          createdBy: existing.createdBy,
+          approvedBy: existing.approvedBy,
+          approvedAt: existing.approvedAt,
+          remark: existing.remark,
+          itcStatus: existing.itcStatus,
+          itcCheckedOn: existing.itcCheckedOn,
+          itcNote: existing.itcNote,
+        }
+      : built;
+    const dup = checkBillDuplicate(
+      { kind, number: bill.number, partyId, fy: bill.fy, date, totalPaise: bill.totalPaise },
+      snapshot.bills.filter((b) => b.id !== bill.id),
+    );
     if (hasBlocking(dup)) return fail(dup.blocking);
     if (dup.warnings.length && !confirm) {
       return { ok: false, needsConfirm: true, warnings: dup.warnings, message: "Check the warning, then save again to confirm." };
     }
 
-    await store.addBill(bill);
+    if (existing) await store.updateBill(bill);
+    else await store.addBill(bill);
     if (evidence) await storeEvidence(store, user, "bill", bill.id, evidence);
     await store.audit({
       actor: user.email,
-      action: `${kind}.create`,
+      action: `${kind}.${existing ? "update" : "create"}`,
       recordId: bill.id,
       detail: { number: bill.number, total: bill.totalPaise, party: party.name, approval: bill.approval },
-      at: new Date().toISOString(),
+      at: now,
     });
   } catch (e) {
     return fail([errMessage(e)]);
   }
   revalidateAll();
+  if (editId) return { ok: true, message: `Saved changes to bill ${number.trim()}` };
   const awaitingApproval = user.role !== "admin";
   return {
     ok: true,
@@ -269,6 +368,8 @@ export async function createBillAction(_prev: ActionState | null, fd: FormData):
 
 export async function createPaymentAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
   const user = await member();
+  const editId = str(fd, "id");
+  if (editId && user.role !== "admin") return fail(["Only admin can change an entry"]);
   const kind = str(fd, "kind") as PaymentKind;
   const date = str(fd, "date") || todayIST();
   const partyId = str(fd, "partyId");
@@ -302,6 +403,12 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
   try {
     const store = getStore();
     const snapshot = await store.snapshot();
+    const existing = editId ? snapshot.payments.find((p) => p.id === editId) : undefined;
+    if (editId && !existing) return fail(["Payment not found"]);
+    if (existing && (existing.reversalOf || snapshot.payments.some((p) => p.reversalOf === editId))) {
+      return fail(["A reversed payment cannot be changed. Its reversal stays in the books."]);
+    }
+    if (existing && existing.kind !== kind) return fail(["A receipt cannot become a payment. Delete it and enter a new one."]);
     const party = snapshot.parties.find((p) => p.id === partyId);
     if (!party) return fail(["Choose a party"]);
     if (kind === "receipt" && party.type === "supplier") return fail([`${party.name} is a supplier; record a payment instead`]);
@@ -309,7 +416,7 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
 
     const now = new Date().toISOString();
     const payment: Payment = {
-      id: randomUUID(),
+      id: existing?.id ?? randomUUID(),
       kind,
       date,
       partyId,
@@ -318,20 +425,32 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
       utr: utr || undefined,
       description: description || undefined,
       fy: financialYearOf(date),
-      createdAt: now,
-      ...initialApproval(user.email, user.role === "admin", now),
+      createdAt: existing?.createdAt ?? now,
+      ...(existing
+        ? {
+            approval: existing.approval,
+            createdBy: existing.createdBy,
+            approvedBy: existing.approvedBy,
+            approvedAt: existing.approvedAt,
+            remark: existing.remark,
+          }
+        : initialApproval(user.email, user.role === "admin", now)),
     };
-    const dup = checkPaymentDuplicate({ kind, partyId, utr: payment.utr, amountPaise, date }, snapshot.payments);
+    const dup = checkPaymentDuplicate(
+      { kind, partyId, utr: payment.utr, amountPaise, date },
+      snapshot.payments.filter((p) => p.id !== payment.id),
+    );
     if (hasBlocking(dup)) return fail(dup.blocking);
     if (dup.warnings.length && !confirm) {
       return { ok: false, needsConfirm: true, warnings: dup.warnings, message: "Check the warning, then save again to confirm." };
     }
 
-    await store.addPayment(payment);
+    if (existing) await store.updatePayment(payment);
+    else await store.addPayment(payment);
     if (evidence) await storeEvidence(store, user, "payment", payment.id, evidence);
     await store.audit({
       actor: user.email,
-      action: `${kind}.create`,
+      action: `${kind}.${existing ? "update" : "create"}`,
       recordId: payment.id,
       detail: { amount: amountPaise, party: party.name, utr: payment.utr ?? null, approval: payment.approval },
       at: now,
@@ -340,6 +459,7 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
     return fail([errMessage(e)]);
   }
   revalidateAll();
+  if (editId) return { ok: true, message: "Saved changes" };
   return { ok: true, message: kind === "receipt" ? "Receipt saved" : "Payment saved" };
 }
 
@@ -347,6 +467,8 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
 
 export async function createExpenseAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
   const user = await member();
+  const editId = str(fd, "id");
+  if (editId && user.role !== "admin") return fail(["Only admin can change an entry"]);
   const date = str(fd, "date") || todayIST();
   const category = str(fd, "category");
   const payee = str(fd, "payee");
@@ -376,9 +498,16 @@ export async function createExpenseAction(_prev: ActionState | null, fd: FormDat
   if (amountPaise <= 0) return fail(["Amount must be greater than zero"]);
 
   try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const existing = editId ? snapshot.expenses.find((e) => e.id === editId) : undefined;
+    if (editId && !existing) return fail(["Expense not found"]);
+    if (existing && (existing.reversalOf || snapshot.expenses.some((e) => e.reversalOf === editId))) {
+      return fail(["A reversed expense cannot be changed. Its reversal stays in the books."]);
+    }
     const now = new Date().toISOString();
     const expense: Expense = {
-      id: randomUUID(),
+      id: existing?.id ?? randomUUID(),
       date,
       fy: financialYearOf(date),
       category,
@@ -386,27 +515,89 @@ export async function createExpenseAction(_prev: ActionState | null, fd: FormDat
       amountPaise,
       mode,
       note: note || undefined,
-      createdAt: now,
-      ...initialApproval(user.email, user.role === "admin", now),
+      createdAt: existing?.createdAt ?? now,
+      ...(existing
+        ? {
+            approval: existing.approval,
+            createdBy: existing.createdBy,
+            approvedBy: existing.approvedBy,
+            approvedAt: existing.approvedAt,
+            remark: existing.remark,
+          }
+        : initialApproval(user.email, user.role === "admin", now)),
     };
-    const store = getStore();
-    await store.addExpense(expense);
+    if (existing) await store.updateExpense(expense);
+    else await store.addExpense(expense);
     if (evidence) await storeEvidence(store, user, "expense", expense.id, evidence);
-    await store.audit({ actor: user.email, action: "expense.create", recordId: expense.id, detail: { category, amount: amountPaise, approval: expense.approval }, at: now });
+    await store.audit({
+      actor: user.email,
+      action: `expense.${existing ? "update" : "create"}`,
+      recordId: expense.id,
+      detail: { category, amount: amountPaise, approval: expense.approval },
+      at: now,
+    });
   } catch (e) {
     return fail([errMessage(e)]);
   }
   revalidateAll();
+  if (editId) return { ok: true, message: "Saved changes" };
   return { ok: true, message: "Expense saved" };
+}
+
+/* --------------------------------------------- delete (admin only) */
+
+/**
+ * Admin deletes a party or an entry. Refused while other entries depend on it: a party with bills or
+ * payments, or an entry that has a reversal. Evidence files are kept; only their links are removed.
+ * The audit trail records what was deleted.
+ */
+export async function deleteRecordAction(kind: "party" | EntryKind, id: string): Promise<ActionState> {
+  const user = await requireAdmin(await getCurrentUser());
+  try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const at = new Date().toISOString();
+    if (kind === "party") {
+      const existing =
+        snapshot.parties.find((p) => p.id === id) ?? (await store.listUnapprovedParties()).find((p) => p.id === id);
+      if (!existing) return fail(["Party not found"]);
+      const linked = snapshot.bills.filter((b) => b.partyId === id).length + snapshot.payments.filter((p) => p.partyId === id).length;
+      if (linked > 0) return fail([`${existing.name} has ${linked} bill(s) or payment(s). Delete or reverse them first.`]);
+      await store.deleteParty(id);
+      await store.audit({
+        actor: user.email,
+        action: "party.delete",
+        recordId: id,
+        detail: { name: existing.name, opening: existing.openingBalancePaise, approval: existing.approval },
+        at,
+      });
+    } else {
+      const existing = await findEntry(kind, id);
+      if (!existing) return fail(["Entry not found"]);
+      const hasReversal = snapshot.payments.some((p) => p.reversalOf === id) || snapshot.expenses.some((e) => e.reversalOf === id);
+      if (hasReversal) return fail(["This entry has a reversal. Delete the reversal first."]);
+      if (kind === "bill") await store.deleteBill(id);
+      else if (kind === "payment") await store.deletePayment(id);
+      else await store.deleteExpense(id);
+      await store.deleteAttachmentsFor(kind, id);
+      await store.audit({ actor: user.email, action: `${kind}.delete`, recordId: id, detail: { record: existing }, at });
+    }
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: "Deleted. The audit trail keeps a record." };
 }
 
 /* ------------------------------------------------- approvals and reversals */
 
-type EntryKind = "bill" | "payment" | "expense";
-type Entry = Bill | Payment | Expense;
+type EntryKind = "bill" | "payment" | "expense" | "party";
+type Entry = Bill | Payment | Expense | Party;
 
 async function findEntry(kind: EntryKind, id: string): Promise<Entry | undefined> {
-  const snapshot = await getStore().snapshot();
+  const store = getStore();
+  if (kind === "party") return (await store.listUnapprovedParties()).find((p) => p.id === id);
+  const snapshot = await store.snapshot();
   if (kind === "bill") return snapshot.bills.find((b) => b.id === id);
   if (kind === "payment") return snapshot.payments.find((p) => p.id === id);
   return snapshot.expenses.find((e) => e.id === id);
@@ -415,12 +606,13 @@ async function findEntry(kind: EntryKind, id: string): Promise<Entry | undefined
 /** Writes an updated entry back to the store table it came from. */
 async function saveEntry(kind: EntryKind, entry: Entry) {
   const store = getStore();
+  if (kind === "party") return store.updateParty(entry as Party);
   if (kind === "bill") return store.updateBill(entry as Bill);
   if (kind === "payment") return store.updatePayment(entry as Payment);
   return store.updateExpense(entry as Expense);
 }
 
-/** Admin approves a pending entry. The approval posts it to the ledger. */
+/** Admin approves a pending entry or party. The approval posts it to the books. */
 export async function approveAction(kind: EntryKind, id: string): Promise<ActionState> {
   const user = await requireAdmin(await getCurrentUser());
   try {
@@ -437,7 +629,10 @@ export async function approveAction(kind: EntryKind, id: string): Promise<Action
   return { ok: true, message: "Approved and posted to the books" };
 }
 
-/** Admin rejects or returns an entry with a mandatory reason. */
+/**
+ * Admin rejects or returns an entry with a mandatory reason. A rejected party is removed from the
+ * party list; the reason is kept in the audit trail. Parties can only be rejected.
+ */
 export async function rejectOrReturnAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
   const user = await requireAdmin(await getCurrentUser());
   const kind = str(fd, "kind") as EntryKind;
@@ -445,13 +640,19 @@ export async function rejectOrReturnAction(_prev: ActionState | null, fd: FormDa
   const mode = str(fd, "mode") === "returned" ? "returned" : "rejected";
   const remark = str(fd, "remark");
   if (!remark) return fail(["Give a reason. The person who entered it needs to know what to correct."]);
+  if (kind === "party" && mode === "returned") return fail(["Parties can only be rejected. Reject it with a reason."]);
   try {
     const found = await findEntry(kind, id);
     if (!found) return fail(["Entry not found"]);
     if (found.approval !== "pending") return fail(["Only pending entries can be rejected or returned"]);
     const at = new Date().toISOString();
-    await saveEntry(kind, { ...found, approval: mode, remark, approvedBy: user.email, approvedAt: at });
-    await getStore().audit({ actor: user.email, action: `${kind}.${mode}`, recordId: id, detail: { remark }, at });
+    if (kind === "party") {
+      await getStore().deleteParty(id);
+      await getStore().audit({ actor: user.email, action: "party.reject", recordId: id, detail: { name: (found as Party).name, remark }, at });
+    } else {
+      await saveEntry(kind, { ...found, approval: mode, remark, approvedBy: user.email, approvedAt: at } as Entry);
+      await getStore().audit({ actor: user.email, action: `${kind}.${mode}`, recordId: id, detail: { remark }, at });
+    }
   } catch (e) {
     return fail([errMessage(e)]);
   }

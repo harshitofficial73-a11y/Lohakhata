@@ -7,6 +7,7 @@ import { createExpenseAction } from "@/app/actions";
 import { ActionForm } from "@/components/ActionForm";
 import { EntryExtras } from "@/components/EntryExtras";
 import { ReverseForm } from "@/components/ReverseForm";
+import { DeleteButton } from "@/components/DeleteButton";
 import { Card, Empty, Field, inputClass } from "@/components/ui";
 import { getLang } from "@/lib/i18n/server";
 import { makeT } from "@/lib/i18n";
@@ -102,9 +103,19 @@ export default async function ExpensesPage() {
                     <td className="py-2 pr-3 text-right tabular-nums">{formatINR(e.amountPaise)}</td>
                     {isAdmin ? (
                       <td className="py-2 text-right">
-                        {e.approval === "approved" && !e.reversalOf && !snapshot.expenses.some((x) => x.reversalOf === e.id) ? (
-                          <ReverseForm kind="expense" id={e.id} />
-                        ) : null}
+                        <div className="flex flex-col items-end gap-2">
+                          {e.approval === "approved" && !e.reversalOf && !snapshot.expenses.some((x) => x.reversalOf === e.id) ? (
+                            <>
+                              <a className="rounded-md border border-control px-2 py-1 text-xs text-accent" href={`/edit/expense/${e.id}`}>
+                                Edit
+                              </a>
+                              <ReverseForm kind="expense" id={e.id} />
+                            </>
+                          ) : null}
+                          {e.reversalOf || snapshot.expenses.some((x) => x.reversalOf === e.id) ? null : (
+                            <DeleteButton kind="expense" id={e.id} />
+                          )}
+                        </div>
                       </td>
                     ) : null}
                   </tr>

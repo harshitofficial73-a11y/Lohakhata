@@ -15,11 +15,14 @@ export function ActionForm({
   submitLabel,
   children,
   lang = "en",
+  resetOnSuccess = true,
 }: {
   action: Action;
   submitLabel: string;
   children: ReactNode;
   lang?: Lang;
+  /** Edit forms keep their values after a save; new-entry forms clear. */
+  resetOnSuccess?: boolean;
 }) {
   const t = makeT(lang);
   const [state, formAction, pending] = useActionState<ActionState | null, FormData>(action, null);
@@ -35,8 +38,8 @@ export function ActionForm({
   }
 
   useEffect(() => {
-    if (state?.ok) formRef.current?.reset();
-  }, [state]);
+    if (state?.ok && resetOnSuccess) formRef.current?.reset();
+  }, [state, resetOnSuccess]);
 
   return (
     <form ref={formRef} onSubmit={onSubmit} className="space-y-4" noValidate>

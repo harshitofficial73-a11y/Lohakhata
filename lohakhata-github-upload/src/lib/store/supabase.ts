@@ -42,7 +42,7 @@ export class SupabaseStore implements Store {
 
   async snapshot(): Promise<DataSnapshot> {
     const [parties, bills, payments, expenses, attachments, reminders] = await Promise.all([
-      this.must(this.rows("parties").order("name")),
+      this.must(this.rows("parties").eq("approval", "approved").order("name")),
       this.must(this.rows("bills").order("bill_date")),
       this.must(this.rows("payments").order("payment_date")),
       this.must(this.rows("expenses").order("expense_date")),
@@ -70,6 +70,7 @@ export class SupabaseStore implements Store {
         phone: p.phone ?? null,
         credit_days: p.creditDays,
         opening_balance_paise: p.openingBalancePaise,
+        ...approvalColumns(p),
       }).select(),
     );
   }
@@ -78,9 +79,50 @@ export class SupabaseStore implements Store {
     await this.must(
       this.db
         .from("parties")
-        .update({ opening_balance_paise: p.openingBalancePaise, phone: p.phone ?? null, gstin: p.gstin ?? null, credit_days: p.creditDays })
+        .update({
+          name: p.name,
+          type: p.type,
+          gstin: p.gstin ?? null,
+          phone: p.phone ?? null,
+          credit_days: p.creditDays,
+          opening_balance_paise: p.openingBalancePaise,
+          ...approvalColumns(p),
+        })
         .eq("id", p.id)
         .eq("company_id", this.companyId)
+        .select(),
+    );
+  }
+
+  async listUnapprovedParties(): Promise<Party[]> {
+    const data = await this.must(this.rows("parties").neq("approval", "approved").order("name"));
+    return (data as Row[]).map(toParty);
+  }
+
+  async deleteParty(id: string): Promise<void> {
+    await this.must(this.db.from("parties").delete().eq("id", id).eq("company_id", this.companyId).select());
+  }
+
+  async deleteBill(id: string): Promise<void> {
+    await this.must(this.db.from("bills").delete().eq("id", id).eq("company_id", this.companyId).select());
+  }
+
+  async deletePayment(id: string): Promise<void> {
+    await this.must(this.db.from("payments").delete().eq("id", id).eq("company_id", this.companyId).select());
+  }
+
+  async deleteExpense(id: string): Promise<void> {
+    await this.must(this.db.from("expenses").delete().eq("id", id).eq("company_id", this.companyId).select());
+  }
+
+  async deleteAttachmentsFor(targetType: Attachment["targetType"], targetId: string): Promise<void> {
+    await this.must(
+      this.db
+        .from("attachments")
+        .delete()
+        .eq("company_id", this.companyId)
+        .eq("target_type", targetType)
+        .eq("target_id", targetId)
         .select(),
     );
   }
@@ -105,6 +147,7 @@ export class SupabaseStore implements Store {
         itc_checked_on: b.itcCheckedOn ?? null,
         itc_note: b.itcNote ?? null,
         description: b.description ?? null,
+        delivery_location: b.deliveryLocation ?? null,
         ...approvalColumns(b),
         created_at: b.createdAt,
       }).select(),
@@ -116,6 +159,18 @@ export class SupabaseStore implements Store {
       this.db
         .from("bills")
         .update({
+          number: b.number,
+          bill_date: b.date,
+          due_date: b.dueDate,
+          party_id: b.partyId,
+          fy: b.fy,
+          taxable_paise: b.taxablePaise,
+          cgst_paise: b.cgstPaise,
+          sgst_paise: b.sgstPaise,
+          igst_paise: b.igstPaise,
+          total_paise: b.totalPaise,
+          description: b.description ?? null,
+          delivery_location: b.deliveryLocation ?? null,
           itc_status: b.itcStatus ?? null,
           itc_checked_on: b.itcCheckedOn ?? null,
           itc_note: b.itcNote ?? null,
@@ -151,7 +206,17 @@ export class SupabaseStore implements Store {
     await this.must(
       this.db
         .from("payments")
-        .update(approvalColumns(p))
+        .update({
+          kind: p.kind,
+          payment_date: p.date,
+          party_id: p.partyId,
+          amount_paise: p.amountPaise,
+          mode: p.mode,
+          utr: p.utr ?? null,
+          fy: p.fy,
+          description: p.description ?? null,
+          ...approvalColumns(p),
+        })
         .eq("id", p.id)
         .eq("company_id", this.companyId)
         .select(),
@@ -181,7 +246,16 @@ export class SupabaseStore implements Store {
     await this.must(
       this.db
         .from("expenses")
-        .update(approvalColumns(e))
+        .update({
+          expense_date: e.date,
+          fy: e.fy,
+          category: e.category,
+          payee: e.payee,
+          amount_paise: e.amountPaise,
+          mode: e.mode,
+          note: e.note ?? null,
+          ...approvalColumns(e),
+        })
         .eq("id", e.id)
         .eq("company_id", this.companyId)
         .select(),
@@ -295,6 +369,7 @@ function toParty(r: Row): Party {
     phone: (r.phone as string | null) ?? undefined,
     creditDays: Number(r.credit_days),
     openingBalancePaise: Number(r.opening_balance_paise),
+    ...approvalFrom(r),
   };
 }
 
@@ -316,6 +391,7 @@ function toBill(r: Row): Bill {
     itcCheckedOn: (r.itc_checked_on as string | null) ?? undefined,
     itcNote: (r.itc_note as string | null) ?? undefined,
     description: (r.description as string | null) ?? undefined,
+    deliveryLocation: (r.delivery_location as string | null) ?? undefined,
     createdAt: String(r.created_at),
     ...approvalFrom(r),
   };

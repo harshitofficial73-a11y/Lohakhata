@@ -4,6 +4,7 @@ import { todayIST } from "@/lib/domain/dates";
 import { createPaymentAction } from "@/app/actions";
 import { getCurrentUser } from "@/lib/auth/session";
 import { ReverseForm } from "@/components/ReverseForm";
+import { DeleteButton } from "@/components/DeleteButton";
 import { ActionForm } from "@/components/ActionForm";
 import { EntryExtras } from "@/components/EntryExtras";
 import { Card, Empty, Field, inputClass } from "@/components/ui";
@@ -127,9 +128,19 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                     </td>
                     {isAdmin ? (
                       <td className="py-2 text-right">
-                        {p.approval === "approved" && !p.reversalOf && !snapshot.payments.some((x) => x.reversalOf === p.id) ? (
-                          <ReverseForm kind="payment" id={p.id} />
-                        ) : null}
+                        <div className="flex flex-col items-end gap-2">
+                          {p.approval === "approved" && !p.reversalOf && !snapshot.payments.some((x) => x.reversalOf === p.id) ? (
+                            <>
+                              <a className="rounded-md border border-control px-2 py-1 text-xs text-accent" href={`/edit/payment/${p.id}`}>
+                                Edit
+                              </a>
+                              <ReverseForm kind="payment" id={p.id} />
+                            </>
+                          ) : null}
+                          {p.reversalOf || snapshot.payments.some((x) => x.reversalOf === p.id) ? null : (
+                            <DeleteButton kind="payment" id={p.id} />
+                          )}
+                        </div>
                       </td>
                     ) : null}
                   </tr>

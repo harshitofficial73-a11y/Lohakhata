@@ -5,8 +5,8 @@ import { buildBill } from "./ledger";
 import type { DataSnapshot, Expense, Party } from "./types";
 
 const NOW = "2026-12-16T04:00:00.000Z";
-const customer: Party = { id: "c1", name: "Rajdhani Builders", type: "customer", phone: "9876543210", creditDays: 30, openingBalancePaise: 0, createdAt: NOW } as Party;
-const supplier: Party = { id: "s1", name: "Shri Coke Traders", type: "supplier", phone: "", creditDays: 30, openingBalancePaise: 0, createdAt: NOW } as Party;
+const customer: Party = { id: "c1", name: "Rajdhani Builders", type: "customer", phone: "9876543210", creditDays: 30, openingBalancePaise: 0, approval: "approved", createdBy: "test", createdAt: NOW } as Party;
+const supplier: Party = { id: "s1", name: "Shri Coke Traders", type: "supplier", phone: "", creditDays: 30, openingBalancePaise: 0, approval: "approved", createdBy: "test", createdAt: NOW } as Party;
 
 function expense(id: string, amount: number, approval: "approved" | "pending", reversalOf?: string): Expense {
   return {

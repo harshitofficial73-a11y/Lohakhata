@@ -2,7 +2,7 @@ import type { Paise } from "./money";
 
 export type PartyType = "customer" | "supplier" | "both";
 
-export interface Party {
+export interface Party extends Approvable {
   id: string;
   name: string;
   type: PartyType;
@@ -51,6 +51,7 @@ export interface Bill extends Approvable {
   sgstPaise: Paise;
   igstPaise: Paise;
   totalPaise: Paise;
+  deliveryLocation?: string; // sales bills: free text, where the goods were delivered
   itcStatus?: ItcStatus; // purchase bills only
   itcCheckedOn?: string;
   itcNote?: string;
