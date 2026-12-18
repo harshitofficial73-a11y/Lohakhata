@@ -1,15 +1,22 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ActionState } from "@/app/actions";
 import { makeT, type Lang } from "@/lib/i18n";
 import { shrinkPhoto } from "@/lib/photo";
 
 type Action = (prev: ActionState | null, fd: FormData) => Promise<ActionState>;
 
+/** Largest request we send. Above this the hosting platform refuses it, so we say so before sending. */
+const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
+
 /**
  * Wraps a server action in a form. Shows errors, the duplicate-warning confirm step,
  * and clears the form after a successful save.
+ *
+ * The action is called directly, not through React's form-action hook. That way a request that
+ * fails before the server answers (too large, no connection) is caught here and shown as a message,
+ * instead of the page quietly changing.
  */
 export function ActionForm({
   action,
@@ -26,19 +33,45 @@ export function ActionForm({
   resetOnSuccess?: boolean;
 }) {
   const t = makeT(lang);
-  const [state, formAction, pending] = useActionState<ActionState | null, FormData>(action, null);
+  const [state, setState] = useState<ActionState | null>(null);
+  const [pending, setPending] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
-  const [, startTransition] = useTransition();
 
-  // React clears a form after a form action finishes, which wipes what the person typed when a
-  // check fails. Submitting through onSubmit keeps the values, and the reset below runs only on success.
+  // Keeps what the person typed when a check fails; the form is reset only after a successful save.
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    // Camera photos are shrunk here, so the request stays under the hosting body limit.
-    const photo = fd.get("photo");
-    if (photo instanceof File && photo.size > 0) fd.set("photo", await shrinkPhoto(photo));
-    startTransition(() => formAction(fd));
+    if (pending) return;
+    setPending(true);
+    setState(null);
+    try {
+      const fd = new FormData(e.currentTarget);
+      // Camera photos are shrunk first, so the request stays under the hosting limit.
+      const photo = fd.get("photo");
+      if (photo instanceof File && photo.size > 0) fd.set("photo", await shrinkPhoto(photo));
+
+      let bytes = 0;
+      fd.forEach((v) => {
+        if (v instanceof File) bytes += v.size;
+        else bytes += new Blob([v]).size;
+      });
+      if (bytes > MAX_REQUEST_BYTES) {
+        setState({ ok: false, errors: ["The attached photo is too large even after shrinking. Try a PDF, or take the photo again closer to the page."] });
+        return;
+      }
+
+      const res = await action(null, fd);
+      setState(res);
+      if (res.ok && resetOnSuccess) formRef.current?.reset();
+    } catch (err) {
+      console.error("Save failed", err);
+      const raw = err instanceof Error ? err.message : String(err);
+      const friendly = /too large|413|exceed|body|JSON|Unexpected token|Failed to fetch|NetworkError/i.test(raw)
+        ? "Could not send the entry. Check the connection and try again. If a photo is attached, try a smaller photo."
+        : `Could not save: ${raw}`;
+      setState({ ok: false, errors: [friendly] });
+    } finally {
+      setPending(false);
+    }
   }
 
   useEffect(() => {

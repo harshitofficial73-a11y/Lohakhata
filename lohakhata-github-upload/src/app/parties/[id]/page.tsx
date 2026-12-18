@@ -40,6 +40,17 @@ export default async function PartyDetailPage({ params }: { params: Promise<{ id
       .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))
       .map(async (a) => ({ a, url: await store.evidenceUrl(a.storagePath) })),
   );
+  // Evidence is shown on the entry row itself, so each file sits next to the bill or payment it belongs to.
+  const filesFor = (entryId: string) => files.filter((f) => f.a.targetId === entryId);
+  const EvidenceLinks = ({ entryId }: { entryId: string }) => (
+    <div className="flex flex-col items-start gap-1">
+      {filesFor(entryId).map(({ a, url }) => (
+        <a key={a.id} href={url} target="_blank" rel="noopener noreferrer" className="whitespace-nowrap rounded-md border border-control px-2 py-1 text-xs text-accent">
+          Open evidence
+        </a>
+      ))}
+    </div>
+  );
   const waiting = (n: number) => `${n} ${t("common.waitingApproval")}`;
 
   return (
@@ -106,6 +117,7 @@ export default async function PartyDetailPage({ params }: { params: Promise<{ id
             <table className="w-full text-left text-sm">
               <thead className="text-xs uppercase text-muted">
                 <tr>
+                  <th className="py-2 pr-3">Evidence</th>
                   <th className="py-2 pr-3">{t("common.date")}</th>
                   <th className="py-2 pr-3">{t("common.number")}</th>
                   <th className="py-2 pr-3">{t("common.description")}</th>
@@ -117,6 +129,7 @@ export default async function PartyDetailPage({ params }: { params: Promise<{ id
               <tbody className="divide-y divide-subtle">
                 {bills.map((b) => (
                   <tr key={b.id}>
+                    <td className="py-2 pr-3 align-top"><EvidenceLinks entryId={b.id} /></td>
                     <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{b.date}</td>
                     <td className="py-2 pr-3 font-mono text-xs">{b.number}</td>
                     <td className="py-2 pr-3 text-xs text-muted">{b.description ?? "—"}</td>
@@ -139,6 +152,7 @@ export default async function PartyDetailPage({ params }: { params: Promise<{ id
             <table className="w-full text-left text-sm">
               <thead className="text-xs uppercase text-muted">
                 <tr>
+                  <th className="py-2 pr-3">Evidence</th>
                   <th className="py-2 pr-3">{t("common.date")}</th>
                   <th className="py-2 pr-3">{t("common.type")}</th>
                   <th className="py-2 pr-3">{t("common.mode")}</th>
@@ -151,6 +165,7 @@ export default async function PartyDetailPage({ params }: { params: Promise<{ id
               <tbody className="divide-y divide-subtle">
                 {payments.map((p) => (
                   <tr key={p.id}>
+                    <td className="py-2 pr-3 align-top"><EvidenceLinks entryId={p.id} /></td>
                     <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{p.date}</td>
                     <td className="py-2 pr-3">{p.kind === "receipt" ? t("nav.receipts") : t("nav.payments")}</td>
                     <td className="py-2 pr-3">{p.mode}</td>
@@ -166,27 +181,6 @@ export default async function PartyDetailPage({ params }: { params: Promise<{ id
         )}
       </Card>
 
-      <Card title={`${t("party.evidenceTitle")} (${files.length})`}>
-        {files.length === 0 ? (
-          <Empty>{t("party.evidenceEmpty")}</Empty>
-        ) : (
-          <ul className="divide-y divide-subtle text-sm">
-            {files.map(({ a, url }) => (
-              <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                <div className="min-w-0">
-                  <div className="truncate font-medium">{a.filename}</div>
-                  <div className="text-xs text-muted">
-                    {entryLabel.get(a.targetId)} · {a.category} · {Math.round(a.sizeBytes / 1024)} KB · {a.uploadedAt.slice(0, 10)}
-                  </div>
-                </div>
-                <a href={url} target="_blank" rel="noopener noreferrer" className="py-2 text-accent underline">
-                  {t("common.open")}
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
 
       {isAdmin ? (
         <Card title="Admin: edit party" action={<DeleteButton kind="party" id={party.id} label="Delete party" />}>
