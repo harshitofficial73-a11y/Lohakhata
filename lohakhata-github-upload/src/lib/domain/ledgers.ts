@@ -93,3 +93,11 @@ export function accountLedger(snapshot: DataSnapshot, accountId: string): Ledger
 export function accountBalance(snapshot: DataSnapshot, accountId: string): Paise {
   return accountLines(snapshot, accountId).reduce((sum, l) => sum + l.debitPaise - l.creditPaise, 0);
 }
+
+/** CC limit: sanctioned limit minus the amount currently owed (Cr). Null when no limit is set. */
+export function availableLimit(snapshot: DataSnapshot, accountId: string): number | null {
+  const account = (snapshot.accounts ?? []).find((a) => a.id === accountId);
+  if (!account || account.sanctionedLimitPaise == null) return null;
+  const owed = Math.max(0, -accountBalance(snapshot, accountId));
+  return account.sanctionedLimitPaise - owed;
+}

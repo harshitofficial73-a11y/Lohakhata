@@ -857,11 +857,11 @@ export async function recordItcAction(_prev: ActionState | null, fd: FormData): 
 
 /* ------------------------------------------------------------- money accounts */
 
-const DEFAULT_ACCOUNTS: Array<{ name: string; kind: AccountKind }> = [
+const DEFAULT_ACCOUNTS: Array<{ name: string; kind: AccountKind; sanctionedLimitPaise?: number }> = [
   { name: "Savings account 1", kind: "savings" },
   { name: "Savings account 2", kind: "savings" },
   { name: "Cash", kind: "cash" },
-  { name: "CC limit", kind: "cc_limit" },
+  { name: "CC limit", kind: "cc_limit", sanctionedLimitPaise: 300000000 }, // ₹30,00,000 sanctioned
 ];
 
 /** Admin creates or edits a money account: name, kind, opening balance, and whether it is in use. */
@@ -873,6 +873,7 @@ export async function saveAccountAction(_prev: ActionState | null, fd: FormData)
   const side = str(fd, "openingSide");
   const openingRaw = str(fd, "openingAmount") || "0";
   const active = editId ? isOn(fd, "active") : true;
+  const limitRaw = str(fd, "sanctionedLimit");
 
   const errors: string[] = [];
   if (!name) errors.push("Account name is required");
@@ -883,6 +884,14 @@ export async function saveAccountAction(_prev: ActionState | null, fd: FormData)
     amount = parseRupeesToPaise(openingRaw);
   } catch (e) {
     errors.push(errMessage(e));
+  }
+  let sanctionedLimitPaise: number | undefined;
+  if (kind === "cc_limit" && limitRaw) {
+    try {
+      sanctionedLimitPaise = parseRupeesToPaise(limitRaw);
+    } catch (e) {
+      errors.push(errMessage(e));
+    }
   }
   if (errors.length) return fail(errors);
 
@@ -900,13 +909,14 @@ export async function saveAccountAction(_prev: ActionState | null, fd: FormData)
       kind,
       openingBalancePaise: side === "Cr" ? -amount : amount,
       active,
+      sanctionedLimitPaise,
     };
     await store.upsertAccount(account);
     await store.audit({
       actor: user.email,
       action: editId ? "account.update" : "account.create",
       recordId: id,
-      detail: { name, kind, opening: account.openingBalancePaise, active },
+      detail: { name, kind, opening: account.openingBalancePaise, active, sanctionedLimit: sanctionedLimitPaise ?? null },
       at: new Date().toISOString(),
     });
   } catch (e) {
@@ -924,7 +934,7 @@ export async function seedAccountsAction(): Promise<ActionState> {
     const snapshot = await store.snapshot();
     if ((snapshot.accounts ?? []).length > 0) return fail(["Accounts are already set up"]);
     for (const d of DEFAULT_ACCOUNTS) {
-      await store.upsertAccount({ id: randomUUID(), name: d.name, kind: d.kind, openingBalancePaise: 0, active: true });
+      await store.upsertAccount({ id: randomUUID(), name: d.name, kind: d.kind, openingBalancePaise: 0, active: true, sanctionedLimitPaise: d.sanctionedLimitPaise });
     }
     await store.audit({ actor: user.email, action: "account.seed", recordId: "accounts", detail: { count: DEFAULT_ACCOUNTS.length }, at: new Date().toISOString() });
   } catch (e) {

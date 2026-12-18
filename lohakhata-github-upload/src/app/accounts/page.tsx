@@ -1,7 +1,7 @@
 import { getStore } from "@/lib/store";
 import { getCurrentUser } from "@/lib/auth/session";
 import { formatINR, drCr } from "@/lib/domain/money";
-import { accountBalance } from "@/lib/domain/ledgers";
+import { accountBalance, availableLimit } from "@/lib/domain/ledgers";
 import { saveAccountAction, seedAccountsAction } from "@/app/actions";
 import { ActionForm } from "@/components/ActionForm";
 import { Card, Empty, Field, inputClass } from "@/components/ui";
@@ -36,7 +36,16 @@ function AccountFields({ account }: { account?: MoneyAccount }) {
           className={inputClass}
         />
       </Field>
-      <Field label="Opening side" hint="Dr = money held. Cr = owed, for a credit card.">
+      <Field label="Sanctioned limit (₹)" hint="CC limit only: the limit the bank has sanctioned.">
+        <input
+          name="sanctionedLimit"
+          inputMode="decimal"
+          defaultValue={account?.sanctionedLimitPaise != null ? (account.sanctionedLimitPaise / 100).toFixed(2) : ""}
+          className={inputClass}
+          placeholder="e.g. 3000000"
+        />
+      </Field>
+      <Field label="Opening side" hint="Dr = money held. Cr = owed to the bank.">
         <select name="openingSide" defaultValue={held ? "Dr" : "Cr"} className={inputClass}>
           <option value="Dr">Dr (money held)</option>
           <option value="Cr">Cr (owed)</option>
@@ -57,7 +66,7 @@ export default async function AccountsPage() {
       <header>
         <h1 className="text-2xl font-semibold">Accounts</h1>
         <p className="text-sm text-muted">
-          Where money sits: two savings accounts, cash, and a credit card. Every payment and expense is recorded against one of these, and the bank ledger shows each one separately.
+          Where money sits: two savings accounts, cash, and a CC limit with the bank. Every payment and expense is recorded against one of these, and the bank ledger shows each one separately.
         </p>
       </header>
 
@@ -65,7 +74,7 @@ export default async function AccountsPage() {
         <Card title="Set up accounts">
           {isAdmin ? (
             <ActionForm action={seedAccountsAction} submitLabel="Set up the four accounts">
-              <p className="text-sm text-muted">Creates Savings account 1, Savings account 2, Cash and CC limit, with zero opening balances. You can rename them and enter opening balances after.</p>
+              <p className="text-sm text-muted">Creates Savings account 1, Savings account 2, Cash and CC limit (sanctioned limit ₹30,00,000), with zero opening balances. You can rename them and enter opening balances after.</p>
             </ActionForm>
           ) : (
             <Empty>No accounts yet. The admin sets them up here.</Empty>
@@ -81,6 +90,7 @@ export default async function AccountsPage() {
                   <th className="py-2 pr-3">Type</th>
                   <th className="py-2 pr-3 text-right">Opening</th>
                   <th className="py-2 pr-3 text-right">Current balance</th>
+                  <th className="py-2 pr-3 text-right">Limit / available</th>
                   <th className="py-2">Status</th>
                 </tr>
               </thead>
@@ -91,13 +101,18 @@ export default async function AccountsPage() {
                     <td className="py-2 pr-3">{KIND_LABEL[a.kind]}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">{balanceText(a.openingBalancePaise)}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">{balanceText(accountBalance(snapshot, a.id))}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      {a.sanctionedLimitPaise != null
+                        ? `${formatINR(a.sanctionedLimitPaise)} / ${formatINR(availableLimit(snapshot, a.id) ?? 0)}`
+                        : "—"}
+                    </td>
                     <td className="py-2 text-xs">{a.active ? "In use" : "Not in use"}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p className="pt-2 text-xs text-muted">For a credit card, Cr means the amount you owe the bank.</p>
+          <p className="pt-2 text-xs text-muted">For a CC limit, Cr means the amount drawn from the bank.</p>
         </Card>
       )}
 

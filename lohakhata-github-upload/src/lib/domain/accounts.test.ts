@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountBalance, accountLedger, defaultAccountId } from "./ledgers";
+import { accountBalance, accountLedger, availableLimit, defaultAccountId } from "./ledgers";
 import { buildJournal } from "./reports";
 import type { DataSnapshot, Expense, MoneyAccount, Party, Payment } from "./types";
 
@@ -17,7 +17,7 @@ const accounts: MoneyAccount[] = [
   { id: "s1", name: "Savings 1", kind: "savings", openingBalancePaise: 100000, active: true },
   { id: "s2", name: "Savings 2", kind: "savings", openingBalancePaise: 0, active: true },
   { id: "c", name: "Cash", kind: "cash", openingBalancePaise: 5000, active: true },
-  { id: "cc", name: "CC limit", kind: "cc_limit", openingBalancePaise: -20000, active: true },
+  { id: "cc", name: "CC limit", kind: "cc_limit", openingBalancePaise: -20000, active: true, sanctionedLimitPaise: 300000000 },
 ];
 
 function snap(payments: Payment[] = [], expenses: Expense[] = []): DataSnapshot {
@@ -61,5 +61,10 @@ describe("money accounts", () => {
     const rows = accountLedger(snap([], [expense]), "cc");
     expect(rows[rows.length - 1].balancePaise).toBe(-24000);
     expect(rows[0].particulars).toBe("Opening balance");
+  });
+
+  it("CC limit available = sanctioned limit minus amount drawn", () => {
+    expect(availableLimit(snap(), "cc")).toBe(300000000 - 20000);
+    expect(availableLimit(snap(), "s1")).toBeNull();
   });
 });

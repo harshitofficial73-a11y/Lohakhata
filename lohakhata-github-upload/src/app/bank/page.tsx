@@ -3,6 +3,7 @@ import { getStore } from "@/lib/store";
 import { formatINR, drCr } from "@/lib/domain/money";
 import { accountBalance, accountLedger, bankLedger, defaultAccountId } from "@/lib/domain/ledgers";
 import { Card, Empty, Kpi } from "@/components/ui";
+import { availableLimit } from "@/lib/domain/ledgers";
 import { getLang } from "@/lib/i18n/server";
 import { makeT } from "@/lib/i18n";
 
@@ -61,7 +62,17 @@ export default async function BankPage({ searchParams }: { searchParams: Promise
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4">
         <Kpi label={t("bank.moneyIn")} value={formatINR(moneyIn)} tone="in" />
         <Kpi label={t("bank.moneyOut")} value={formatINR(moneyOut)} tone="out" />
-        <Kpi label={t("bank.closing")} value={closingText(closing)} hint={selected?.kind === "cc_limit" ? "Cr means the amount owed to the bank" : undefined} />
+        <Kpi
+          label={t("bank.closing")}
+          value={closingText(closing)}
+          hint={
+            selected?.kind === "cc_limit"
+              ? selected.sanctionedLimitPaise != null
+                ? `Limit ${formatINR(selected.sanctionedLimitPaise)} · available ${formatINR(availableLimit(snapshot, selected.id) ?? 0)}`
+                : "Cr means the amount owed to the bank"
+              : undefined
+          }
+        />
       </div>
 
       <Card title={`${t("bank.transactions")} (${rows.length})`}>

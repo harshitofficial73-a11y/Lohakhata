@@ -315,6 +315,7 @@ export class SupabaseStore implements Store {
             kind: a.kind,
             opening_balance_paise: a.openingBalancePaise,
             active: a.active,
+            sanctioned_limit_paise: a.sanctionedLimitPaise ?? null,
           },
           { onConflict: "id" },
         )
@@ -466,6 +467,7 @@ function toAccount(r: Row): MoneyAccount {
     kind: r.kind as MoneyAccount["kind"],
     openingBalancePaise: Number(r.opening_balance_paise),
     active: Boolean(r.active),
+    sanctionedLimitPaise: r.sanctioned_limit_paise == null ? undefined : Number(r.sanctioned_limit_paise),
   };
 }
 

@@ -11,6 +11,7 @@ export interface MoneyAccount {
   kind: AccountKind;
   openingBalancePaise: Paise; // positive = money held; negative = owed (for a credit card)
   active: boolean;
+  sanctionedLimitPaise?: Paise; // CC limit facilities only: the sanctioned limit
 }
 
 export interface Party extends Approvable {
