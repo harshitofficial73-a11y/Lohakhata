@@ -5,6 +5,7 @@ import { createPaymentAction } from "@/app/actions";
 import { getCurrentUser } from "@/lib/auth/session";
 import { ReverseForm } from "@/components/ReverseForm";
 import { DeleteButton } from "@/components/DeleteButton";
+import { AccountSelect } from "@/components/AccountSelect";
 import { ActionForm } from "@/components/ActionForm";
 import { EntryExtras } from "@/components/EntryExtras";
 import { Card, Empty, Field, inputClass } from "@/components/ui";
@@ -85,6 +86,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                 <input name="utr" className={`${inputClass} font-mono`} placeholder="e.g. 412345678901" />
               </Field>
             </div>
+            <AccountSelect accounts={snapshot.accounts ?? []} />
             <EntryExtras lang={lang} descriptionHint={isReceipt ? "What the money is for, e.g. part payment against INV-0412" : "What the money paid is for, e.g. freight for March invoices"} />
           </ActionForm>
         )}

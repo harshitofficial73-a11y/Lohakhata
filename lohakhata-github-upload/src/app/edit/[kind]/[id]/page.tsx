@@ -7,6 +7,7 @@ import { ActionForm } from "@/components/ActionForm";
 import { Card, Field, inputClass } from "@/components/ui";
 import { GST_RATES } from "@/config/company";
 import { BillAmountFields } from "@/components/BillAmountFields";
+import { AccountSelect } from "@/components/AccountSelect";
 import { EXPENSE_CATEGORIES } from "@/lib/domain/types";
 
 export const dynamic = "force-dynamic";
@@ -125,6 +126,7 @@ export default async function EditEntryPage({ params }: { params: Promise<{ kind
             <Field label="Description">
               <input name="description" defaultValue={payment.description ?? ""} className={inputClass} />
             </Field>
+            <AccountSelect accounts={snapshot.accounts ?? []} defaultValue={payment.accountId} />
           </div>
         </ActionForm>
       </Shell>
@@ -172,6 +174,7 @@ export default async function EditEntryPage({ params }: { params: Promise<{ kind
             <Field label="Description">
               <input name="description" defaultValue={expense.note ?? ""} className={inputClass} />
             </Field>
+            <AccountSelect accounts={snapshot.accounts ?? []} defaultValue={expense.accountId} />
           </div>
         </ActionForm>
       </Shell>

@@ -18,7 +18,9 @@ import {
   type Bill,
   type BillKind,
   type Expense,
+  type AccountKind,
   type ItcStatus,
+  type MoneyAccount,
   type Party,
   type PartyType,
   type Payment,
@@ -66,7 +68,7 @@ async function member(): Promise<CurrentUser> {
 
 /** Refreshes every page that shows book data after a write. */
 function revalidateAll() {
-  for (const path of ["/", "/bills", "/payments", "/expenses", "/approvals", "/reminders", "/itc", "/parties", "/bank", "/reports", "/evidence", "/opening", "/audit"]) {
+  for (const path of ["/", "/bills", "/payments", "/expenses", "/approvals", "/reminders", "/itc", "/parties", "/bank", "/reports", "/evidence", "/opening", "/audit", "/accounts"]) {
     revalidatePath(path);
   }
 }
@@ -122,6 +124,16 @@ async function storeEvidence(
   };
   await store.addAttachment(attachment);
   await store.audit({ actor: user.email, action: "attachment.upload", recordId: id, detail: { targetType, targetId, sha256: attachment.sha256 }, at: now });
+}
+
+/** A payment or expense must go through an active account once accounts are set up. */
+function accountProblem(snapshot: { accounts?: MoneyAccount[] }, accountId?: string): string | undefined {
+  const accounts = snapshot.accounts ?? [];
+  if (accounts.length === 0) return undefined; // accounts not set up yet: entries stay unassigned
+  if (!accountId) return "Choose the account the money moved through";
+  const a = accounts.find((x) => x.id === accountId);
+  if (!a || !a.active) return "Choose an active account";
+  return undefined;
 }
 
 /* ----------------------------------------------------------------- parties */
@@ -377,6 +389,7 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
   const mode = str(fd, "mode") as PaymentMode;
   const utr = str(fd, "utr");
   const description = str(fd, "description");
+  const accountId = str(fd, "accountId") || undefined;
   const confirm = isOn(fd, "confirmWarnings");
 
   const errors: string[] = [];
@@ -405,6 +418,8 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
     const snapshot = await store.snapshot();
     const existing = editId ? snapshot.payments.find((p) => p.id === editId) : undefined;
     if (editId && !existing) return fail(["Payment not found"]);
+    const accountError = accountProblem(snapshot, accountId);
+    if (accountError) return fail([accountError]);
     if (existing && (existing.reversalOf || snapshot.payments.some((p) => p.reversalOf === editId))) {
       return fail(["A reversed payment cannot be changed. Its reversal stays in the books."]);
     }
@@ -424,6 +439,7 @@ export async function createPaymentAction(_prev: ActionState | null, fd: FormDat
       mode,
       utr: utr || undefined,
       description: description || undefined,
+      accountId,
       fy: financialYearOf(date),
       createdAt: existing?.createdAt ?? now,
       ...(existing
@@ -475,6 +491,7 @@ export async function createExpenseAction(_prev: ActionState | null, fd: FormDat
   const amountRaw = str(fd, "amount");
   const mode = str(fd, "mode") as PaymentMode;
   const note = str(fd, "description");
+  const accountId = str(fd, "accountId") || undefined;
 
   const errors: string[] = [];
   if (!(EXPENSE_CATEGORIES as readonly string[]).includes(category)) errors.push("Choose an expense category");
@@ -502,6 +519,8 @@ export async function createExpenseAction(_prev: ActionState | null, fd: FormDat
     const snapshot = await store.snapshot();
     const existing = editId ? snapshot.expenses.find((e) => e.id === editId) : undefined;
     if (editId && !existing) return fail(["Expense not found"]);
+    const accountError = accountProblem(snapshot, accountId);
+    if (accountError) return fail([accountError]);
     if (existing && (existing.reversalOf || snapshot.expenses.some((e) => e.reversalOf === editId))) {
       return fail(["A reversed expense cannot be changed. Its reversal stays in the books."]);
     }
@@ -515,6 +534,7 @@ export async function createExpenseAction(_prev: ActionState | null, fd: FormDat
       amountPaise,
       mode,
       note: note || undefined,
+      accountId,
       createdAt: existing?.createdAt ?? now,
       ...(existing
         ? {
@@ -833,4 +853,83 @@ export async function recordItcAction(_prev: ActionState | null, fd: FormData): 
   }
   revalidateAll();
   return { ok: true, message: "ITC result saved" };
+}
+
+/* ------------------------------------------------------------- money accounts */
+
+const DEFAULT_ACCOUNTS: Array<{ name: string; kind: AccountKind }> = [
+  { name: "Savings account 1", kind: "savings" },
+  { name: "Savings account 2", kind: "savings" },
+  { name: "Cash", kind: "cash" },
+  { name: "Credit card", kind: "credit_card" },
+];
+
+/** Admin creates or edits a money account: name, kind, opening balance, and whether it is in use. */
+export async function saveAccountAction(_prev: ActionState | null, fd: FormData): Promise<ActionState> {
+  const user = await requireAdmin(await getCurrentUser());
+  const editId = str(fd, "id");
+  const name = str(fd, "name");
+  const kind = str(fd, "kind") as AccountKind;
+  const side = str(fd, "openingSide");
+  const openingRaw = str(fd, "openingAmount") || "0";
+  const active = editId ? isOn(fd, "active") : true;
+
+  const errors: string[] = [];
+  if (!name) errors.push("Account name is required");
+  if (!["savings", "cash", "credit_card"].includes(kind)) errors.push("Choose savings, cash or credit card");
+  if (side !== "Dr" && side !== "Cr") errors.push("Choose Dr (money held) or Cr (owed)");
+  let amount = 0;
+  try {
+    amount = parseRupeesToPaise(openingRaw);
+  } catch (e) {
+    errors.push(errMessage(e));
+  }
+  if (errors.length) return fail(errors);
+
+  try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    const accounts = snapshot.accounts ?? [];
+    if (accounts.some((a) => a.id !== editId && a.name.toLowerCase() === name.toLowerCase())) {
+      return fail([`An account named "${name}" already exists`]);
+    }
+    const id = editId || randomUUID();
+    const account: MoneyAccount = {
+      id,
+      name,
+      kind,
+      openingBalancePaise: side === "Cr" ? -amount : amount,
+      active,
+    };
+    await store.upsertAccount(account);
+    await store.audit({
+      actor: user.email,
+      action: editId ? "account.update" : "account.create",
+      recordId: id,
+      detail: { name, kind, opening: account.openingBalancePaise, active },
+      at: new Date().toISOString(),
+    });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: editId ? "Account updated" : "Account added" };
+}
+
+/** Admin provisions the four default accounts: two savings, one cash, one credit card. Only when none exist. */
+export async function seedAccountsAction(): Promise<ActionState> {
+  const user = await requireAdmin(await getCurrentUser());
+  try {
+    const store = getStore();
+    const snapshot = await store.snapshot();
+    if ((snapshot.accounts ?? []).length > 0) return fail(["Accounts are already set up"]);
+    for (const d of DEFAULT_ACCOUNTS) {
+      await store.upsertAccount({ id: randomUUID(), name: d.name, kind: d.kind, openingBalancePaise: 0, active: true });
+    }
+    await store.audit({ actor: user.email, action: "account.seed", recordId: "accounts", detail: { count: DEFAULT_ACCOUNTS.length }, at: new Date().toISOString() });
+  } catch (e) {
+    return fail([errMessage(e)]);
+  }
+  revalidateAll();
+  return { ok: true, message: "Four accounts set up: two savings, one cash, one credit card" };
 }

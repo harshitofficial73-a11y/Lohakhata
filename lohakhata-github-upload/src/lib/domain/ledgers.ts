@@ -70,3 +70,26 @@ export function partyBalance(snapshot: DataSnapshot, partyId: string): Paise {
   const lines = buildJournal(snapshot);
   return balanceOf(lines, "DEBTORS", partyId) + balanceOf(lines, "CREDITORS", partyId);
 }
+
+/** The account that old entries without an account belong to: the first active savings account. */
+export function defaultAccountId(snapshot: DataSnapshot): string | undefined {
+  const accounts = snapshot.accounts ?? [];
+  return accounts.find((a) => a.kind === "savings" && a.active)?.id ?? accounts.find((a) => a.active)?.id;
+}
+
+/** Bank lines that belong to one money account. */
+function accountLines(snapshot: DataSnapshot, accountId: string): JournalLine[] {
+  const fallback = defaultAccountId(snapshot);
+  return buildJournal(snapshot).filter((l) => l.account === "BANK" && (l.moneyAccountId ?? fallback) === accountId);
+}
+
+/** Ledger of one money account, with its opening balance as the first row. */
+export function accountLedger(snapshot: DataSnapshot, accountId: string): LedgerRow[] {
+  const labels = voucherLabels(snapshot);
+  return toRows(accountLines(snapshot, accountId), labels);
+}
+
+/** Closing balance of one money account: positive = held (Dr), negative = owed (Cr). */
+export function accountBalance(snapshot: DataSnapshot, accountId: string): Paise {
+  return accountLines(snapshot, accountId).reduce((sum, l) => sum + l.debitPaise - l.creditPaise, 0);
+}

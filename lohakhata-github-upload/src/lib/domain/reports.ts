@@ -4,6 +4,7 @@ import {
   postExpense,
   postForBill,
   postOpeningBalance,
+  postAccountOpening,
   postPayment,
   postReceipt,
   trialBalance,
@@ -37,6 +38,9 @@ export function buildJournal(snapshot: DataSnapshot): JournalLine[] {
   const lines: JournalLine[] = [];
   for (const p of s.parties) {
     lines.push(...postOpeningBalance(p.id, p.openingBalancePaise, BOOKS_START_DATE, financialYearOf(BOOKS_START_DATE)));
+  }
+  for (const a of snapshot.accounts ?? []) {
+    lines.push(...postAccountOpening(a.id, a.openingBalancePaise, BOOKS_START_DATE, financialYearOf(BOOKS_START_DATE)));
   }
   for (const b of s.bills) lines.push(...postForBill(b));
   for (const p of s.payments) lines.push(...(p.kind === "receipt" ? postReceipt(p) : postPayment(p)));

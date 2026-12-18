@@ -6,6 +6,7 @@ import type {
   CompanyProfile,
   DataSnapshot,
   Expense,
+  MoneyAccount,
   Party,
   Payment,
   ReminderLog,
@@ -44,6 +45,9 @@ export interface Store {
   putEvidence(storagePath: string, bytes: Uint8Array, mime: string): Promise<void>;
   /** A URL the browser can open to view evidence. Signed and short-lived in production. */
   evidenceUrl(storagePath: string): Promise<string>;
+
+  /** Creates or updates a money account. */
+  upsertAccount(account: MoneyAccount): Promise<void>;
 
   addReminder(reminder: ReminderLog): Promise<void>;
 

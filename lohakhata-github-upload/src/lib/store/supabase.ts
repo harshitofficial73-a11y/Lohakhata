@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type {
   AuditRow,
   Attachment,
+  MoneyAccount,
   Bill,
   DataSnapshot,
   Expense,
@@ -41,13 +42,14 @@ export class SupabaseStore implements Store {
   }
 
   async snapshot(): Promise<DataSnapshot> {
-    const [parties, bills, payments, expenses, attachments, reminders] = await Promise.all([
+    const [parties, bills, payments, expenses, attachments, reminders, accounts] = await Promise.all([
       this.must(this.rows("parties").eq("approval", "approved").order("name")),
       this.must(this.rows("bills").order("bill_date")),
       this.must(this.rows("payments").order("payment_date")),
       this.must(this.rows("expenses").order("expense_date")),
       this.must(this.rows("attachments").order("uploaded_at")),
       this.must(this.rows("reminder_logs").order("sent_at")),
+      this.must(this.rows("money_accounts").order("created_at")),
     ]);
     return {
       parties: (parties as Row[]).map(toParty),
@@ -56,6 +58,7 @@ export class SupabaseStore implements Store {
       expenses: (expenses as Row[]).map(toExpense),
       attachments: (attachments as Row[]).map(toAttachment),
       reminders: (reminders as Row[]).map(toReminder),
+      accounts: (accounts as Row[]).map(toAccount),
     };
   }
 
@@ -196,6 +199,7 @@ export class SupabaseStore implements Store {
         fy: p.fy,
         reversal_of: p.reversalOf ?? null,
         description: p.description ?? null,
+        account_id: p.accountId ?? null,
         ...approvalColumns(p),
         created_at: p.createdAt,
       }).select(),
@@ -215,6 +219,7 @@ export class SupabaseStore implements Store {
           utr: p.utr ?? null,
           fy: p.fy,
           description: p.description ?? null,
+          account_id: p.accountId ?? null,
           ...approvalColumns(p),
         })
         .eq("id", p.id)
@@ -236,6 +241,7 @@ export class SupabaseStore implements Store {
         mode: e.mode,
         note: e.note ?? null,
         reversal_of: e.reversalOf ?? null,
+        account_id: e.accountId ?? null,
         ...approvalColumns(e),
         created_at: e.createdAt,
       }).select(),
@@ -254,6 +260,7 @@ export class SupabaseStore implements Store {
           amount_paise: e.amountPaise,
           mode: e.mode,
           note: e.note ?? null,
+          account_id: e.accountId ?? null,
           ...approvalColumns(e),
         })
         .eq("id", e.id)
@@ -293,6 +300,26 @@ export class SupabaseStore implements Store {
     const { data, error } = await this.db.storage.from(EVIDENCE_BUCKET).createSignedUrl(storagePath, 300);
     if (error || !data) throw new Error(error?.message ?? "Could not create link");
     return data.signedUrl;
+  }
+
+  /** Creates or updates a money account (name, kind, opening balance, active). */
+  async upsertAccount(a: MoneyAccount): Promise<void> {
+    await this.must(
+      this.db
+        .from("money_accounts")
+        .upsert(
+          {
+            id: a.id,
+            company_id: this.companyId,
+            name: a.name,
+            kind: a.kind,
+            opening_balance_paise: a.openingBalancePaise,
+            active: a.active,
+          },
+          { onConflict: "id" },
+        )
+        .select(),
+    );
   }
 
   async addReminder(r: ReminderLog): Promise<void> {
@@ -410,6 +437,7 @@ function toPayment(r: Row): Payment {
     createdAt: String(r.created_at),
     reversalOf: (r.reversal_of as string | null) ?? undefined,
     description: (r.description as string | null) ?? undefined,
+    accountId: (r.account_id as string | null) ?? undefined,
     ...approvalFrom(r),
   };
 }
@@ -426,7 +454,18 @@ function toExpense(r: Row): Expense {
     note: (r.note as string | null) ?? undefined,
     createdAt: String(r.created_at),
     reversalOf: (r.reversal_of as string | null) ?? undefined,
+    accountId: (r.account_id as string | null) ?? undefined,
     ...approvalFrom(r),
+  };
+}
+
+function toAccount(r: Row): MoneyAccount {
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    kind: r.kind as MoneyAccount["kind"],
+    openingBalancePaise: Number(r.opening_balance_paise),
+    active: Boolean(r.active),
   };
 }
 

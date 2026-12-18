@@ -2,6 +2,17 @@ import type { Paise } from "./money";
 
 export type PartyType = "customer" | "supplier" | "both";
 
+/** A place money sits: a savings account, the cash box, or a credit card. */
+export type AccountKind = "savings" | "cash" | "credit_card";
+
+export interface MoneyAccount {
+  id: string;
+  name: string;
+  kind: AccountKind;
+  openingBalancePaise: Paise; // positive = money held; negative = owed (for a credit card)
+  active: boolean;
+}
+
 export interface Party extends Approvable {
   id: string;
   name: string;
@@ -76,6 +87,8 @@ export interface Payment extends Approvable {
   createdAt: string;
   /** Set on a reversing entry: the id of the original payment it undoes. Its amount counts negatively. */
   reversalOf?: string;
+  /** The money account the amount moved through. Entries without one belong to the first savings account. */
+  accountId?: string;
 }
 
 /** Business expense paid from the bank (rent, electricity, freight, salaries, bank charges...). */
@@ -91,6 +104,8 @@ export interface Expense extends Approvable {
   createdAt: string;
   /** Set on a reversing entry: the id of the original expense it undoes. */
   reversalOf?: string;
+  /** The money account the amount was paid from. Entries without one belong to the first savings account. */
+  accountId?: string;
 }
 
 export type AttachmentTarget = "bill" | "payment" | "expense";
@@ -152,6 +167,7 @@ export interface DataSnapshot {
   expenses: Expense[];
   attachments: Attachment[];
   reminders: ReminderLog[];
+  accounts?: MoneyAccount[]; // optional so older fixtures without accounts still work; missing means none
 }
 
 export interface AuditRow {

@@ -8,6 +8,7 @@ import { ActionForm } from "@/components/ActionForm";
 import { EntryExtras } from "@/components/EntryExtras";
 import { ReverseForm } from "@/components/ReverseForm";
 import { DeleteButton } from "@/components/DeleteButton";
+import { AccountSelect } from "@/components/AccountSelect";
 import { Card, Empty, Field, inputClass } from "@/components/ui";
 import { getLang } from "@/lib/i18n/server";
 import { makeT } from "@/lib/i18n";
@@ -69,6 +70,7 @@ export default async function ExpensesPage() {
               </select>
             </Field>
           </div>
+          <AccountSelect accounts={snapshot.accounts ?? []} />
           <EntryExtras lang={lang} descriptionHint="What the expense is for, e.g. electricity bill for November, Plant 1" />
         </ActionForm>
       </Card>

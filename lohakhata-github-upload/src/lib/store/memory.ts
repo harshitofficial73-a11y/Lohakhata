@@ -1,8 +1,9 @@
 import { randomUUID } from "crypto";
-import type { AuditRow, Attachment, AttachmentTarget, Bill, DataSnapshot, Expense, Party, Payment, ReminderLog } from "../domain/types";
+import type { AuditRow, Attachment, AttachmentTarget, Bill, DataSnapshot, Expense, MoneyAccount, Party, Payment, ReminderLog } from "../domain/types";
 import type { Store } from "./types";
 
 interface MemoryState extends DataSnapshot {
+  accounts: MoneyAccount[];
   audit: AuditRow[];
   evidence: Map<string, { bytes: Uint8Array; mime: string }>;
 }
@@ -19,6 +20,7 @@ function state(): MemoryState {
       expenses: [],
       attachments: [],
       reminders: [],
+      accounts: [],
       audit: [],
       evidence: new Map(),
     };
@@ -53,6 +55,7 @@ export class MemoryStore implements Store {
       expenses: [...s.expenses],
       attachments: [...s.attachments],
       reminders: [...s.reminders],
+      accounts: [...s.accounts],
     };
   }
 
@@ -132,6 +135,13 @@ export class MemoryStore implements Store {
   /** Used by the evidence route in memory mode only. */
   readEvidence(storagePath: string) {
     return state().evidence.get(storagePath) ?? null;
+  }
+
+  async upsertAccount(account: MoneyAccount): Promise<void> {
+    const list = state().accounts;
+    const i = list.findIndex((a) => a.id === account.id);
+    if (i >= 0) list[i] = account;
+    else list.push(account);
   }
 
   async addReminder(reminder: ReminderLog): Promise<void> {

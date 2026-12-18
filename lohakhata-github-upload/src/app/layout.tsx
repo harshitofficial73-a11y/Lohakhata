@@ -33,6 +33,7 @@ const NAV: NavItem[] = [
   { href: "/payments?kind=payment", key: "nav.payments" },
   { href: "/expenses", key: "nav.expenses" },
   { href: "/bank", key: "nav.bank" },
+  { href: "/accounts", key: "nav.accounts" },
   { href: "/evidence", key: "nav.evidence" },
   { href: "/reminders", key: "nav.reminders" },
   { href: "/itc", key: "nav.itc" },

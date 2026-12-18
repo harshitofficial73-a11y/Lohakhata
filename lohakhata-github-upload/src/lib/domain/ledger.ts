@@ -34,6 +34,8 @@ export interface JournalLine {
   partyId?: string;
   debitPaise: Paise;
   creditPaise: Paise;
+  /** For BANK lines: which money account moved. Missing means the first savings account. */
+  moneyAccountId?: string;
 }
 
 export class LedgerError extends Error {
@@ -125,6 +127,7 @@ function line(
   side: "Dr" | "Cr",
   amount: Paise,
   partyId?: string,
+  moneyAccountId?: string,
 ): JournalLine | null {
   if (amount === 0) return null;
   return {
@@ -135,6 +138,7 @@ function line(
     partyId,
     debitPaise: side === "Dr" ? amount : 0,
     creditPaise: side === "Cr" ? amount : 0,
+    ...(moneyAccountId ? { moneyAccountId } : {}),
   };
 }
 
@@ -179,7 +183,7 @@ function invert(lines: JournalLine[]): JournalLine[] {
 export function postReceipt(p: Payment): JournalLine[] {
   if (p.kind !== "receipt") throw new LedgerError("Not a receipt");
   const lines = compact([
-    line(p.id, p.date, p.fy, "BANK", "Dr", p.amountPaise),
+    line(p.id, p.date, p.fy, "BANK", "Dr", p.amountPaise, undefined, p.accountId),
     line(p.id, p.date, p.fy, "DEBTORS", "Cr", p.amountPaise, p.partyId),
   ]);
   assertBalanced(lines);
@@ -191,7 +195,7 @@ export function postPayment(p: Payment): JournalLine[] {
   if (p.kind !== "payment") throw new LedgerError("Not a payment");
   const lines = compact([
     line(p.id, p.date, p.fy, "CREDITORS", "Dr", p.amountPaise, p.partyId),
-    line(p.id, p.date, p.fy, "BANK", "Cr", p.amountPaise),
+    line(p.id, p.date, p.fy, "BANK", "Cr", p.amountPaise, undefined, p.accountId),
   ]);
   assertBalanced(lines);
   return p.reversalOf ? invert(lines) : lines;
@@ -201,7 +205,7 @@ export function postPayment(p: Payment): JournalLine[] {
 export function postExpense(e: Expense): JournalLine[] {
   const lines = compact([
     line(e.id, e.date, e.fy, "EXPENSES", "Dr", e.amountPaise),
-    line(e.id, e.date, e.fy, "BANK", "Cr", e.amountPaise),
+    line(e.id, e.date, e.fy, "BANK", "Cr", e.amountPaise, undefined, e.accountId),
   ]);
   assertBalanced(lines);
   return e.reversalOf ? invert(lines) : lines;
@@ -261,6 +265,28 @@ export function postOpeningBalance(
       debitPaise: receivable ? 0 : abs,
       creditPaise: receivable ? abs : 0,
     },
+  ];
+  assertBalanced(lines);
+  return lines;
+}
+
+/**
+ * Opening balance of a money account: positive = money held (Dr Bank), balanced against Capital.
+ * Negative = owed, as on a credit card (Cr Bank). Voucher id starts with "opening-" so ledgers label it.
+ */
+export function postAccountOpening(
+  accountId: string,
+  openingBalancePaise: Paise,
+  date: string,
+  fy: string,
+): JournalLine[] {
+  if (openingBalancePaise === 0) return [];
+  const voucherId = `opening-account-${accountId}`;
+  const abs = Math.abs(openingBalancePaise);
+  const held = openingBalancePaise > 0;
+  const lines: JournalLine[] = [
+    { voucherId, date, fy, account: "BANK", moneyAccountId: accountId, debitPaise: held ? abs : 0, creditPaise: held ? 0 : abs },
+    { voucherId, date, fy, account: "CAPITAL", debitPaise: held ? 0 : abs, creditPaise: held ? abs : 0 },
   ];
   assertBalanced(lines);
   return lines;
