@@ -8,7 +8,9 @@ const MAX_SIDE = 1600;
 const QUALITY = 0.82;
 
 export async function shrinkPhoto(file: File): Promise<File> {
-  if (!file.type.startsWith("image/") || file.size === 0) return file;
+  // Do not rely on file.type: Android camera photos often arrive with an empty type. The browser
+  // decides whether it can decode the file; if it cannot, the file is sent unchanged.
+  if (file.size === 0) return file;
   try {
     const bitmap = await createImageBitmap(file);
     const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
