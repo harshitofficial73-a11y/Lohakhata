@@ -12,7 +12,24 @@ export const dynamic = "force-dynamic";
 
 const lakh = (paise: number) => formatINR(paise);
 
-export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ fy?: string }> }) {
+/** Months of a financial year (FY 2026-27 -> 2026-04 .. 2027-03), as YYYY-MM. */
+function monthsOfFy(fy: string): string[] {
+  const startYear = Number(fy.split("-")[0]);
+  return Array.from({ length: 12 }, (_, i) => {
+    const m = ((3 + i) % 12) + 1;
+    const y = m >= 4 ? startYear : startYear + 1;
+    return `${y}-${String(m).padStart(2, "0")}`;
+  });
+}
+
+const monthLabel = (ym: string) =>
+  new Date(`${ym}-01T00:00:00Z`).toLocaleString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
+
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ fy?: string; from?: string; to?: string }>;
+}) {
   const sp = await searchParams;
   const lang = await getLang();
   const t = makeT(lang);
@@ -21,7 +38,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const currentFy = financialYearOf(today);
   const fy = sp.fy ?? currentFy;
   const fys = [...new Set([currentFy, ...snapshot.bills.map((b) => b.fy)])].sort().reverse();
-  const d = buildDashboard(snapshot, today, fy);
+  const months = monthsOfFy(fy);
+  const validMonth = (m?: string) => (m && months.includes(m) ? m : undefined);
+  let from = validMonth(sp.from);
+  let to = validMonth(sp.to);
+  if (from && to && from > to) [from, to] = [to, from];
+  const rangeLabel = from || to ? `${from ? monthLabel(from) : monthLabel(months[0])} to ${to ? monthLabel(to) : monthLabel(months[11])}` : `FY ${fy}`;
+  const d = buildDashboard(snapshot, today, fy, { from, to });
 
   const hasData = snapshot.bills.length + snapshot.payments.length + snapshot.parties.length > 0;
 
@@ -43,6 +66,28 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               ))}
             </select>
           </label>
+          <label className="text-sm">
+            <span className="mb-1 block text-muted">From month</span>
+            <select name="from" defaultValue={from ?? ""} className="rounded-md border border-control bg-card px-3 py-2 text-sm">
+              <option value="">Start of FY</option>
+              {months.map((m) => (
+                <option key={m} value={m}>
+                  {monthLabel(m)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm">
+            <span className="mb-1 block text-muted">To month</span>
+            <select name="to" defaultValue={to ?? ""} className="rounded-md border border-control bg-card px-3 py-2 text-sm">
+              <option value="">End of FY</option>
+              {months.map((m) => (
+                <option key={m} value={m}>
+                  {monthLabel(m)}
+                </option>
+              ))}
+            </select>
+          </label>
           <button className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white">{t("dash.apply")}</button>
         </form>
       </header>
@@ -54,8 +99,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       ) : null}
 
       <section aria-label="Key figures" className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Kpi label={t("dash.salesTaxable")} value={lakh(d.salesPaise)} hint={`FY ${fy}`} tone="in" />
-        <Kpi label={t("dash.purchasesTaxable")} value={lakh(d.purchasesPaise)} hint={`FY ${fy}`} tone="out" />
+        <Kpi label={t("dash.salesTaxable")} value={lakh(d.salesPaise)} hint={rangeLabel} tone="in" />
+        <Kpi label={t("dash.purchasesTaxable")} value={lakh(d.purchasesPaise)} hint={rangeLabel} tone="out" />
         <Kpi label={t("dash.grossProfit")} value={<Money paise={d.grossProfitPaise} signed />} hint="Sales less purchases" />
         <Kpi label={t("dash.netProfit")} value={<Money paise={d.netProfitPaise} signed />} hint={`After ${lakh(d.expensesPaise)} of expenses`} />
         <Kpi label={t("dash.pendingApprovals")} value={d.pendingApprovals} hint="Waiting for an admin" tone="pending" />

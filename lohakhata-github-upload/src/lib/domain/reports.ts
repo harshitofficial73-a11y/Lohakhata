@@ -290,8 +290,20 @@ export interface Dashboard {
   customerOutstanding: Array<{ partyName: string; outstandingPaise: number }>;
 }
 
-export function buildDashboard(snapshot: DataSnapshot, today: string, fy: string): Dashboard {
-  const s = booked(snapshot);
+/** Optional month range (YYYY-MM, inclusive) narrowing the sales, purchase, profit and monthly figures. */
+export interface MonthRange {
+  from?: string;
+  to?: string;
+}
+
+export function buildDashboard(snapshot: DataSnapshot, today: string, fy: string, range: MonthRange = {}): Dashboard {
+  const s0 = booked(snapshot);
+  const inRange = (date: string) => {
+    const m = date.slice(0, 7);
+    return (!range.from || m >= range.from) && (!range.to || m <= range.to);
+  };
+  // Sales, purchases, expenses and profit follow the month range. Balances and ageing stay as of today.
+  const s = { ...s0, bills: s0.bills.filter((b) => inRange(b.date)), expenses: s0.expenses.filter((e) => inRange(e.date)) };
   const billsFy = s.bills.filter((b) => b.fy === fy);
 
   const monthlyMap = new Map<string, MonthlyPoint>();
@@ -303,7 +315,7 @@ export function buildDashboard(snapshot: DataSnapshot, today: string, fy: string
     monthlyMap.set(month, p);
   }
 
-  const pl = profitAndLoss(snapshot, fy);
+  const pl = profitAndLoss({ ...snapshot, bills: s.bills, expenses: s.expenses }, fy);
   const journal = buildJournal(snapshot);
   const itc = itcTotals(s.bills);
 
