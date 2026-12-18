@@ -17,7 +17,7 @@ const accounts: MoneyAccount[] = [
   { id: "s1", name: "Savings 1", kind: "savings", openingBalancePaise: 100000, active: true },
   { id: "s2", name: "Savings 2", kind: "savings", openingBalancePaise: 0, active: true },
   { id: "c", name: "Cash", kind: "cash", openingBalancePaise: 5000, active: true },
-  { id: "cc", name: "Credit card", kind: "credit_card", openingBalancePaise: -20000, active: true },
+  { id: "cc", name: "CC limit", kind: "cc_limit", openingBalancePaise: -20000, active: true },
 ];
 
 function snap(payments: Payment[] = [], expenses: Expense[] = []): DataSnapshot {

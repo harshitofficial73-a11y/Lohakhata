@@ -3,7 +3,7 @@ import type { Paise } from "./money";
 export type PartyType = "customer" | "supplier" | "both";
 
 /** A place money sits: a savings account, the cash box, or a credit card. */
-export type AccountKind = "savings" | "cash" | "credit_card";
+export type AccountKind = "savings" | "cash" | "cc_limit";
 
 export interface MoneyAccount {
   id: string;

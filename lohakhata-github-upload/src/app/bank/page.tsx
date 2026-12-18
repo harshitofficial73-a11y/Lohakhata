@@ -8,7 +8,7 @@ import { makeT } from "@/lib/i18n";
 
 export const dynamic = "force-dynamic";
 
-const KIND_LABEL = { savings: "Savings", cash: "Cash", credit_card: "Credit card" } as const;
+const KIND_LABEL = { savings: "Savings", cash: "Cash", cc_limit: "CC limit" } as const;
 
 export default async function BankPage({ searchParams }: { searchParams: Promise<{ account?: string }> }) {
   const sp = await searchParams;
@@ -61,7 +61,7 @@ export default async function BankPage({ searchParams }: { searchParams: Promise
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4">
         <Kpi label={t("bank.moneyIn")} value={formatINR(moneyIn)} tone="in" />
         <Kpi label={t("bank.moneyOut")} value={formatINR(moneyOut)} tone="out" />
-        <Kpi label={t("bank.closing")} value={closingText(closing)} hint={selected?.kind === "credit_card" ? "Cr means the amount owed to the card company" : undefined} />
+        <Kpi label={t("bank.closing")} value={closingText(closing)} hint={selected?.kind === "cc_limit" ? "Cr means the amount owed to the bank" : undefined} />
       </div>
 
       <Card title={`${t("bank.transactions")} (${rows.length})`}>

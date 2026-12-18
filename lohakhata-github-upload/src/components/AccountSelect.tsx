@@ -1,7 +1,7 @@
 import type { MoneyAccount } from "@/lib/domain/types";
 import { Field, inputClass } from "@/components/ui";
 
-const KIND_LABEL = { savings: "Savings", cash: "Cash", credit_card: "Credit card" } as const;
+const KIND_LABEL = { savings: "Savings", cash: "Cash", cc_limit: "CC limit" } as const;
 
 /**
  * Picks the money account a payment or expense moved through. Defaults to the first savings account,

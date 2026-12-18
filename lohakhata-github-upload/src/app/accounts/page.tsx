@@ -9,7 +9,7 @@ import type { AccountKind, MoneyAccount } from "@/lib/domain/types";
 
 export const dynamic = "force-dynamic";
 
-const KIND_LABEL: Record<AccountKind, string> = { savings: "Savings account", cash: "Cash", credit_card: "Credit card" };
+const KIND_LABEL: Record<AccountKind, string> = { savings: "Savings account", cash: "Cash", cc_limit: "CC limit" };
 
 /** Balance text: positive is money held (Dr); negative is owed (Cr), as on a credit card. */
 const balanceText = (paise: number) => (paise === 0 ? "Nil" : `${formatINR(Math.abs(paise))} ${drCr(paise)}`);
@@ -25,7 +25,7 @@ function AccountFields({ account }: { account?: MoneyAccount }) {
         <select name="kind" defaultValue={account?.kind ?? "savings"} className={inputClass}>
           <option value="savings">Savings account</option>
           <option value="cash">Cash</option>
-          <option value="credit_card">Credit card</option>
+          <option value="cc_limit">CC limit</option>
         </select>
       </Field>
       <Field label="Opening balance (₹)" hint="The balance on the day the books start. Enter 0 if none.">
@@ -65,7 +65,7 @@ export default async function AccountsPage() {
         <Card title="Set up accounts">
           {isAdmin ? (
             <ActionForm action={seedAccountsAction} submitLabel="Set up the four accounts">
-              <p className="text-sm text-muted">Creates Savings account 1, Savings account 2, Cash and Credit card, with zero opening balances. You can rename them and enter opening balances after.</p>
+              <p className="text-sm text-muted">Creates Savings account 1, Savings account 2, Cash and CC limit, with zero opening balances. You can rename them and enter opening balances after.</p>
             </ActionForm>
           ) : (
             <Empty>No accounts yet. The admin sets them up here.</Empty>
@@ -97,7 +97,7 @@ export default async function AccountsPage() {
               </tbody>
             </table>
           </div>
-          <p className="pt-2 text-xs text-muted">For a credit card, Cr means the amount you owe the card company.</p>
+          <p className="pt-2 text-xs text-muted">For a credit card, Cr means the amount you owe the bank.</p>
         </Card>
       )}
 

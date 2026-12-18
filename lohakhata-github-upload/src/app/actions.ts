@@ -861,7 +861,7 @@ const DEFAULT_ACCOUNTS: Array<{ name: string; kind: AccountKind }> = [
   { name: "Savings account 1", kind: "savings" },
   { name: "Savings account 2", kind: "savings" },
   { name: "Cash", kind: "cash" },
-  { name: "Credit card", kind: "credit_card" },
+  { name: "CC limit", kind: "cc_limit" },
 ];
 
 /** Admin creates or edits a money account: name, kind, opening balance, and whether it is in use. */
@@ -876,7 +876,7 @@ export async function saveAccountAction(_prev: ActionState | null, fd: FormData)
 
   const errors: string[] = [];
   if (!name) errors.push("Account name is required");
-  if (!["savings", "cash", "credit_card"].includes(kind)) errors.push("Choose savings, cash or credit card");
+  if (!["savings", "cash", "cc_limit"].includes(kind)) errors.push("Choose savings, cash or CC limit");
   if (side !== "Dr" && side !== "Cr") errors.push("Choose Dr (money held) or Cr (owed)");
   let amount = 0;
   try {
