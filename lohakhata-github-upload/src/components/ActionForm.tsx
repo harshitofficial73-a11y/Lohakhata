@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useRef, useTransition, type ReactNode } from "react";
 import type { ActionState } from "@/app/actions";
 import { makeT, type Lang } from "@/lib/i18n";
+import { shrinkPhoto } from "@/lib/photo";
 
 type Action = (prev: ActionState | null, fd: FormData) => Promise<ActionState>;
 
@@ -31,9 +32,12 @@ export function ActionForm({
 
   // React clears a form after a form action finishes, which wipes what the person typed when a
   // check fails. Submitting through onSubmit keeps the values, and the reset below runs only on success.
-  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
+    // Camera photos are shrunk here, so the request stays under the hosting body limit.
+    const photo = fd.get("photo");
+    if (photo instanceof File && photo.size > 0) fd.set("photo", await shrinkPhoto(photo));
     startTransition(() => formAction(fd));
   }
 
