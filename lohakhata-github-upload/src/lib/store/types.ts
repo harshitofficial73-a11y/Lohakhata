@@ -43,6 +43,12 @@ export interface Store {
   /** Removes the evidence links of one entry. The stored files are kept for the record. */
   deleteAttachmentsFor(targetType: AttachmentTarget, targetId: string): Promise<void>;
   putEvidence(storagePath: string, bytes: Uint8Array, mime: string): Promise<void>;
+  /** A one-time address the browser sends the file to directly, so the app server never receives it. */
+  createEvidenceUpload(storagePath: string): Promise<string>;
+  /** Reads the bytes of a stored evidence file. */
+  downloadEvidence(storagePath: string): Promise<Uint8Array>;
+  /** Deletes a stored evidence file, for example an upload that was rejected. */
+  removeEvidence(storagePath: string): Promise<void>;
   /** A URL the browser can open to view evidence. Signed and short-lived in production. */
   evidenceUrl(storagePath: string): Promise<string>;
 

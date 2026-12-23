@@ -3,12 +3,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ActionState } from "@/app/actions";
 import { makeT, type Lang } from "@/lib/i18n";
-import { shrinkPhoto } from "@/lib/photo";
+import { prepareEvidenceUploadAction } from "@/app/actions";
 
 type Action = (prev: ActionState | null, fd: FormData) => Promise<ActionState>;
-
-/** Largest request we send. Above this the hosting platform refuses it, so we say so before sending. */
-const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
 
 /**
  * Wraps a server action in a form. Shows errors, the duplicate-warning confirm step,
@@ -45,18 +42,27 @@ export function ActionForm({
     setState(null);
     try {
       const fd = new FormData(e.currentTarget);
-      // Camera photos are shrunk first, so the request stays under the hosting limit.
-      const photo = fd.get("photo");
-      if (photo instanceof File && photo.size > 0) fd.set("photo", await shrinkPhoto(photo));
-
-      let bytes = 0;
-      fd.forEach((v) => {
-        if (v instanceof File) bytes += v.size;
-        else bytes += new Blob([v]).size;
-      });
-      if (bytes > MAX_REQUEST_BYTES) {
-        setState({ ok: false, errors: ["The attached photo is too large even after shrinking. Try a PDF, or take the photo again closer to the page."] });
-        return;
+      // Attached files go straight to storage, unchanged and with no size cap. The form then sends only the path.
+      for (const name of ["file", "photo"]) {
+        const picked = fd.get(name);
+        if (!(picked instanceof File) || picked.size === 0) continue;
+        const ready = await prepareEvidenceUploadAction(picked.name || "photo.jpg");
+        if (!ready.ok) {
+          setState({ ok: false, errors: [ready.error] });
+          return;
+        }
+        const put = await fetch(ready.url, {
+          method: "PUT",
+          headers: { "content-type": picked.type || "application/octet-stream" },
+          body: picked,
+        });
+        if (!put.ok) {
+          setState({ ok: false, errors: ["Could not upload the file. Check the connection and try again."] });
+          return;
+        }
+        fd.delete(name);
+        fd.set("evidencePath", ready.path);
+        fd.set("evidenceName", picked.name || "photo.jpg");
       }
 
       const res = await action(null, fd);

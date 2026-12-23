@@ -296,6 +296,22 @@ export class SupabaseStore implements Store {
     if (error) throw new Error(error.message);
   }
 
+  async createEvidenceUpload(storagePath: string): Promise<string> {
+    const { data, error } = await this.db.storage.from(EVIDENCE_BUCKET).createSignedUploadUrl(storagePath);
+    if (error || !data) throw new Error(error?.message ?? "Could not start the upload");
+    return data.signedUrl;
+  }
+
+  async downloadEvidence(storagePath: string): Promise<Uint8Array> {
+    const { data, error } = await this.db.storage.from(EVIDENCE_BUCKET).download(storagePath);
+    if (error || !data) throw new Error(error?.message ?? "Could not read the file");
+    return new Uint8Array(await data.arrayBuffer());
+  }
+
+  async removeEvidence(storagePath: string): Promise<void> {
+    await this.db.storage.from(EVIDENCE_BUCKET).remove([storagePath]);
+  }
+
   async evidenceUrl(storagePath: string): Promise<string> {
     const { data, error } = await this.db.storage.from(EVIDENCE_BUCKET).createSignedUrl(storagePath, 300);
     if (error || !data) throw new Error(error?.message ?? "Could not create link");

@@ -27,7 +27,7 @@ import {
   type PaymentKind,
   type PaymentMode,
 } from "@/lib/domain/types";
-import { sniffEvidenceType, sha256Hex, evidenceStoragePath, MAX_EVIDENCE_BYTES, type EvidenceMime } from "@/lib/evidence";
+import { sniffEvidenceType, sha256Hex, evidenceStoragePath, safeFilename, type EvidenceMime } from "@/lib/evidence";
 import { COMPANY } from "@/config/company";
 
 export interface ActionState {
@@ -75,26 +75,77 @@ function revalidateAll() {
 
 /** A file or camera photo that came with an entry form, already checked and read. */
 interface PendingEvidence {
-  file: File;
+  /** Set when the browser already uploaded the file to this storage path. */
+  storagePath?: string;
+  filename: string;
   bytes: Uint8Array;
   mime: EvidenceMime;
   category: string;
 }
 
 /**
- * Reads the optional file or camera photo from an entry form. Returns null when nothing was attached,
- * the checked file, or an error message. Runs before the entry is saved so a bad file stops the save.
+ * Starts a direct upload. The browser sends the file to the returned address, so the file never passes
+ * through the app server and no size cap applies here. The form then sends back only the path.
  */
-async function pendingEvidence(fd: FormData): Promise<PendingEvidence | string | null> {
+export async function prepareEvidenceUploadAction(
+  filename: string,
+): Promise<{ ok: true; path: string; url: string } | { ok: false; error: string }> {
+  await member();
+  const path = `${companyId()}/uploads/${randomUUID()}-${safeFilename(filename)}`;
+  try {
+    const url = await getStore().createEvidenceUpload(path);
+    return { ok: true, path, url };
+  } catch (e) {
+    return { ok: false, error: errMessage(e) };
+  }
+}
+
+/**
+ * Reads the file of an entry form. The browser normally uploads it first and sends only its path
+ * (evidencePath); a file posted directly is read here. Returns null when nothing was attached, the
+ * checked file, or an error message. Runs before the entry is saved so a bad file stops the save.
+ */
+async function evidenceFromForm(
+  store: ReturnType<typeof getStore>,
+  fd: FormData,
+  category: string,
+): Promise<PendingEvidence | string | null> {
+  const uploaded = str(fd, "evidencePath");
+  if (uploaded) {
+    if (!uploaded.startsWith(`${companyId()}/uploads/`) || uploaded.includes("..")) {
+      return "The uploaded file is not valid. Attach it again.";
+    }
+    // A rejected upload is removed so it does not stay in storage unlinked.
+    const discard = () => store.removeEvidence(uploaded).catch(() => undefined);
+    if (!(EVIDENCE_CATEGORIES as readonly string[]).includes(category)) {
+      await discard();
+      return "Choose a category for the attached file";
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = await store.downloadEvidence(uploaded);
+    } catch {
+      return "Could not read the uploaded file. Attach it again.";
+    }
+    const mime = sniffEvidenceType(bytes);
+    if (!mime) {
+      await discard();
+      return "Attached file type is not allowed. Use PDF, JPG, PNG or XLSX.";
+    }
+    return { storagePath: uploaded, filename: str(fd, "evidenceName") || "file", bytes, mime, category };
+  }
+
   const file = [fd.get("file"), fd.get("photo")].find((f): f is File => f instanceof File && f.size > 0) ?? null;
   if (!file) return null;
-  if (file.size > MAX_EVIDENCE_BYTES) return "Attached file is larger than 15 MB";
-  const category = str(fd, "evidenceCategory") || "Other";
   if (!(EVIDENCE_CATEGORIES as readonly string[]).includes(category)) return "Choose a category for the attached file";
   const bytes = new Uint8Array(await file.arrayBuffer());
   const mime = sniffEvidenceType(bytes);
   if (!mime) return "Attached file type is not allowed. Use PDF, JPG, PNG or XLSX.";
-  return { file, bytes, mime, category };
+  return { filename: file.name || "photo.jpg", bytes, mime, category };
+}
+
+async function pendingEvidence(fd: FormData): Promise<PendingEvidence | string | null> {
+  return evidenceFromForm(getStore(), fd, str(fd, "evidenceCategory") || "Other");
 }
 
 /** Saves a checked file to the evidence store and links it to one bill, payment or expense. */
@@ -106,15 +157,18 @@ async function storeEvidence(
   ev: PendingEvidence,
 ) {
   const id = randomUUID();
-  const storagePath = evidenceStoragePath(companyId(), targetType, targetId, id, ev.file.name || "photo");
-  await store.putEvidence(storagePath, ev.bytes, ev.mime);
+  let storagePath = ev.storagePath;
+  if (!storagePath) {
+    storagePath = evidenceStoragePath(companyId(), targetType, targetId, id, ev.filename);
+    await store.putEvidence(storagePath, ev.bytes, ev.mime);
+  }
   const now = new Date().toISOString();
   const attachment: Attachment = {
     id,
     targetType,
     targetId,
     storagePath,
-    filename: ev.file.name || "photo.jpg",
+    filename: ev.filename,
     mime: ev.mime,
     sizeBytes: ev.bytes.length,
     sha256: sha256Hex(ev.bytes),
@@ -756,23 +810,18 @@ export async function uploadEvidenceAction(_prev: ActionState | null, fd: FormDa
   // The form sends one "target" value shaped "bill:<id>", "payment:<id>" or "expense:<id>".
   const [targetType, targetId] = str(fd, "target").split(":") as [Attachment["targetType"], string];
   const category = str(fd, "category");
-  // Either the file picker ("file") or the camera input ("photo") carries the upload.
-  const file = [fd.get("file"), fd.get("photo")].find((f) => f instanceof File && f.size > 0) ?? null;
+  // The file was uploaded directly (evidencePath), or is posted here by the file picker or camera input.
+  const hasFile =
+    str(fd, "evidencePath") !== "" || [fd.get("file"), fd.get("photo")].some((f) => f instanceof File && f.size > 0);
 
   const errors: string[] = [];
   if (!["bill", "payment", "expense"].includes(targetType)) errors.push("Choose what this file belongs to");
   if (!targetId) errors.push("Choose the bill, payment or expense");
   if (!(EVIDENCE_CATEGORIES as readonly string[]).includes(category)) errors.push("Choose a category");
-  if (!(file instanceof File)) errors.push("Choose a file or take a photo");
-  if (file instanceof File && file.size > MAX_EVIDENCE_BYTES) errors.push("File is larger than 15 MB");
+  if (!hasFile) errors.push("Choose a file or take a photo");
   if (errors.length) return fail(errors);
 
   try {
-    const picked = file as File;
-    const bytes = new Uint8Array(await picked.arrayBuffer());
-    const mime = sniffEvidenceType(bytes);
-    if (!mime) return fail(["That file type is not allowed. Use PDF, JPG, PNG or XLSX."]);
-
     const store = getStore();
     const snapshot = await store.snapshot();
     const exists =
@@ -781,7 +830,10 @@ export async function uploadEvidenceAction(_prev: ActionState | null, fd: FormDa
       : snapshot.expenses.some((e) => e.id === targetId);
     if (!exists) return fail(["The bill, payment or expense was not found"]);
 
-    await storeEvidence(store, user, targetType, targetId, { file: picked, bytes, mime, category });
+    const ev = await evidenceFromForm(store, fd, category);
+    if (!ev) return fail(["Choose a file or take a photo"]);
+    if (typeof ev === "string") return fail([ev]);
+    await storeEvidence(store, user, targetType, targetId, ev);
   } catch (e) {
     return fail([errMessage(e)]);
   }

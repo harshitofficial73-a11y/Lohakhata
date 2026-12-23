@@ -1,7 +1,5 @@
 import { createHash } from "crypto";
 
-export const MAX_EVIDENCE_BYTES = 15 * 1024 * 1024;
-
 export const ALLOWED_EVIDENCE_MIME = [
   "application/pdf",
   "image/jpeg",

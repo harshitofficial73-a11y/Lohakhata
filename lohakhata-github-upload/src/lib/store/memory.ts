@@ -128,6 +128,20 @@ export class MemoryStore implements Store {
     state().evidence.set(storagePath, { bytes, mime });
   }
 
+  async createEvidenceUpload(): Promise<string> {
+    throw new Error("Direct file upload needs the Supabase database. Use the hosted app or set up Supabase.");
+  }
+
+  async downloadEvidence(storagePath: string): Promise<Uint8Array> {
+    const found = state().evidence.get(storagePath);
+    if (!found) throw new Error("File not found");
+    return found.bytes;
+  }
+
+  async removeEvidence(storagePath: string): Promise<void> {
+    state().evidence.delete(storagePath);
+  }
+
   async evidenceUrl(storagePath: string): Promise<string> {
     return `/api/evidence?path=${encodeURIComponent(storagePath)}`;
   }
