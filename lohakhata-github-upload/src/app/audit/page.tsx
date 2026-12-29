@@ -4,7 +4,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { todayIST } from "@/lib/domain/dates";
 import { formatINR } from "@/lib/domain/money";
 import { Card, Empty } from "@/components/ui";
-import type { AuditRow } from "@/lib/domain/types";
+import type { AuditRow, DataSnapshot } from "@/lib/domain/types";
 
 export const dynamic = "force-dynamic";
 
@@ -42,20 +42,55 @@ function actionLabel(action: string): string {
   return `${NOUN[noun] ?? noun} ${VERB[verb] ?? verb}`;
 }
 
-/** Short summary of what a record was, from the fields the audit kept. */
-function summary(r: AuditRow): string {
+/** Looks up what a record is today, so the history shows names and amounts, not just ids. */
+function describe(snap: DataSnapshot, id: string): string | null {
+  const party = (pid: string) => snap.parties.find((p) => p.id === pid)?.name ?? "Unknown party";
+  const bill = snap.bills.find((b) => b.id === id);
+  if (bill) {
+    const kind = bill.kind === "sale" ? "Sales bill" : "Purchase bill";
+    return `${kind} No. ${bill.number} · ${party(bill.partyId)} · ${formatINR(bill.totalPaise)}`;
+  }
+  const payment = snap.payments.find((p) => p.id === id);
+  if (payment) {
+    const kind = payment.kind === "receipt" ? "Receipt" : "Payment";
+    return `${kind} · ${party(payment.partyId)} · ${formatINR(payment.amountPaise)} · ${payment.date}`;
+  }
+  const expense = snap.expenses.find((e) => e.id === id);
+  if (expense) return `${expense.category} · ${expense.payee} · ${formatINR(expense.amountPaise)} · ${expense.date}`;
+  const partyRow = snap.parties.find((p) => p.id === id);
+  if (partyRow) return `${partyRow.name} (${partyRow.type})`;
+  const account = (snap.accounts ?? []).find((a) => a.id === id);
+  if (account) return account.name;
+  return null;
+}
+
+/** What the action touched: the record now, or from the audit if it was deleted, or the file's entry. */
+function summary(snap: DataSnapshot, r: AuditRow): string {
   const d = (r.detail ?? {}) as Record<string, unknown>;
-  const record = (d.record ?? d) as Record<string, unknown>;
-  const parts: string[] = [];
-  if (typeof record.number === "string") parts.push(`No. ${record.number}`);
-  if (typeof record.name === "string") parts.push(record.name);
-  if (typeof record.payee === "string") parts.push(record.payee);
-  if (typeof record.category === "string") parts.push(record.category);
-  if (typeof record.remark === "string" && record.remark) parts.push(`remark: ${record.remark}`);
-  if (typeof record.reason === "string" && record.reason) parts.push(`reason: ${record.reason}`);
-  const amount = record.totalPaise ?? record.amountPaise ?? record.opening;
-  if (typeof amount === "number") parts.push(formatINR(Math.abs(amount)));
-  return parts.length ? parts.join(" · ") : JSON.stringify(d).slice(0, 140);
+  const now = describe(snap, r.recordId);
+  if (now) return now;
+  // Deleted records keep their details in the audit.
+  const record = (d.record ?? null) as Record<string, unknown> | null;
+  if (record) {
+    const parts: string[] = [];
+    if (typeof record.number === "string") parts.push(`No. ${record.number}`);
+    if (typeof record.name === "string") parts.push(record.name);
+    if (typeof record.payee === "string") parts.push(record.payee);
+    if (typeof record.category === "string") parts.push(record.category);
+    const amount = record.totalPaise ?? record.amountPaise;
+    if (typeof amount === "number") parts.push(formatINR(Math.abs(amount)));
+    if (parts.length) return `${parts.join(" · ")} (deleted)`;
+  }
+  // A file upload points at the entry it belongs to.
+  if (typeof d.targetId === "string") {
+    const target = describe(snap, d.targetId);
+    if (target) return `${typeof d.targetType === "string" ? d.targetType : "Entry"}: ${target}`;
+  }
+  const extra: string[] = [];
+  if (typeof d.remark === "string" && d.remark) extra.push(`remark: ${d.remark}`);
+  if (typeof d.reason === "string" && d.reason) extra.push(`reason: ${d.reason}`);
+  if (typeof d.name === "string") extra.push(d.name);
+  return extra.length ? extra.join(" · ") : "Record no longer exists";
 }
 
 /** The calendar day (YYYY-MM-DD, Indian time) an audit row was made. */
@@ -79,7 +114,9 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const today = todayIST();
   const day = sp.day && /^\d{4}-\d{2}-\d{2}$/.test(sp.day) ? sp.day : today;
-  const rows = (await getStore().listAudit(2000)).filter((r) => dayOf(r.at) === day);
+  const store = getStore();
+  const snap = await store.snapshot();
+  const rows = (await store.listAudit(2000)).filter((r) => dayOf(r.at) === day);
 
   // Count by person and action for the day.
   const byWho = new Map<string, number>();
@@ -141,7 +178,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
                       </td>
                       <td className="py-2 pr-3">{r.actor}</td>
                       <td className="py-2 pr-3 font-medium">{actionLabel(r.action)}</td>
-                      <td className="py-2 text-muted">{summary(r)}</td>
+                      <td className="py-2 text-muted">{summary(snap, r)}</td>
                     </tr>
                   ))}
                 </tbody>
