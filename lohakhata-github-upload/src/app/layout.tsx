@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   title: `${COMPANY.appName} · ${COMPANY.name}`,
   description: "Accounting, bills, payments and ITC tracking",
   manifest: "/manifest.webmanifest",
-  icons: { icon: "/logo.svg", apple: "/logo.svg" },
+  icons: { icon: [{ url: "/icon-192.png", sizes: "192x192", type: "image/png" }], apple: "/apple-touch-icon.png" },
   appleWebApp: { capable: true, title: COMPANY.appName, statusBarStyle: "default" },
 };
 
