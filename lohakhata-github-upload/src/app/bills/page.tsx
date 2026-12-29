@@ -9,7 +9,6 @@ import { EntryExtras } from "@/components/EntryExtras";
 import { DeleteButton } from "@/components/DeleteButton";
 import { BillAmountFields } from "@/components/BillAmountFields";
 import { Card, Empty, Field, inputClass } from "@/components/ui";
-import { DEFAULT_GST_RATE } from "@/config/company";
 import { getLang } from "@/lib/i18n/server";
 import { makeT } from "@/lib/i18n";
 
@@ -83,12 +82,7 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
                 <input name="dueDate" type="date" required defaultValue={addDays(today, 30)} className={inputClass} />
               </Field>
             </div>
-            <BillAmountFields
-              defaultRate={DEFAULT_GST_RATE}
-              taxableLabel={t("bills.taxable")}
-              gstLabel={t("bills.gstRate")}
-              interStateLabel={t("bills.interState")}
-            />
+            <BillAmountFields interStateLabel={t("bills.interState")} />
             {isSale ? (
               <Field label="Delivery location (optional)" hint="Free text, e.g. Plot 14, MIDC Bhosari, Pune">
                 <input name="deliveryLocation" className={inputClass} placeholder="Where the goods were delivered" />

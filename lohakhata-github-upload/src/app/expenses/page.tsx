@@ -2,7 +2,7 @@ import { getStore } from "@/lib/store";
 import { getCurrentUser } from "@/lib/auth/session";
 import { formatINR } from "@/lib/domain/money";
 import { todayIST } from "@/lib/domain/dates";
-import { EXPENSE_CATEGORIES } from "@/lib/domain/types";
+import { EXPENSE_CATEGORIES, SMALL_EXPENSE_CATEGORY } from "@/lib/domain/types";
 import { createExpenseAction } from "@/app/actions";
 import { ActionForm } from "@/components/ActionForm";
 import { EntryExtras } from "@/components/EntryExtras";
@@ -26,6 +26,13 @@ export default async function ExpensesPage() {
   const rows = [...snapshot.expenses].sort((a, b) => b.date.localeCompare(a.date));
   const isAdmin = user?.role === "admin";
 
+  // Small expenses (petty cash) share this register. Totals count entries that are approved.
+  const today = todayIST();
+  const smallApproved = rows.filter((e) => e.category === SMALL_EXPENSE_CATEGORY && e.approval === "approved" && !e.reversalOf);
+  const smallToday = smallApproved.filter((e) => e.date === today).reduce((s, e) => s + e.amountPaise, 0);
+  const smallMonth = smallApproved.filter((e) => e.date.startsWith(today.slice(0, 7))).reduce((s, e) => s + e.amountPaise, 0);
+  const cashAccountId = (snapshot.accounts ?? []).find((a) => a.kind === "cash" && a.active)?.id;
+
   return (
     <div className="space-y-6">
       <header>
@@ -35,6 +42,28 @@ export default async function ExpensesPage() {
           Operator entries need admin approval before they count.
         </p>
       </header>
+
+      <Card title="Small expense (petty cash)">
+        <p className="mb-4 text-sm text-muted">
+          Tea, auto fare, courier and other small cash spends. Today {formatINR(smallToday)} · this month {formatINR(smallMonth)}.
+        </p>
+        <ActionForm action={createExpenseAction} lang={lang} submitLabel="Save small expense">
+          <input type="hidden" name="category" value={SMALL_EXPENSE_CATEGORY} />
+          <input type="hidden" name="mode" value="Cash" />
+          <div className="grid gap-4 md:grid-cols-3">
+            <Field label="What was it for">
+              <input name="payee" required className={inputClass} placeholder="e.g. tea, auto fare, courier" />
+            </Field>
+            <Field label={`${t("common.amount")} (₹)`}>
+              <input name="amount" required inputMode="decimal" className={inputClass} placeholder="0.00" />
+            </Field>
+            <Field label={t("common.date")}>
+              <input name="date" type="date" required defaultValue={today} className={inputClass} />
+            </Field>
+          </div>
+          <AccountSelect accounts={snapshot.accounts ?? []} defaultValue={cashAccountId} />
+        </ActionForm>
+      </Card>
 
       <Card title={t("exp.record")}>
         <ActionForm action={createExpenseAction} lang={lang} submitLabel={t("exp.save")}>

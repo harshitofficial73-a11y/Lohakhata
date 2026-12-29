@@ -5,7 +5,6 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { createBillAction, createPaymentAction, createExpenseAction } from "@/app/actions";
 import { ActionForm } from "@/components/ActionForm";
 import { Card, Field, inputClass } from "@/components/ui";
-import { GST_RATES } from "@/config/company";
 import { BillAmountFields } from "@/components/BillAmountFields";
 import { AccountSelect } from "@/components/AccountSelect";
 import { EXPENSE_CATEGORIES } from "@/lib/domain/types";
@@ -34,8 +33,6 @@ export default async function EditEntryPage({ params }: { params: Promise<{ kind
     const parties = snapshot.parties.filter((p) =>
       isSale ? p.type === "customer" || p.type === "both" : p.type === "supplier" || p.type === "both",
     );
-    const taxable = bill.taxablePaise;
-    const rate: number = taxable > 0 ? Math.round(((bill.cgstPaise + bill.sgstPaise + bill.igstPaise) * 100) / taxable) : 18;
     return (
       <Shell title={`Edit ${isSale ? "sales" : "purchase"} bill ${bill.number}`} back={isSale ? "/bills?kind=sale" : "/bills?kind=purchase"}>
         <ActionForm action={createBillAction} submitLabel="Save changes" resetOnSuccess={false}>
@@ -62,8 +59,7 @@ export default async function EditEntryPage({ params }: { params: Promise<{ kind
             </Field>
           </div>
           <BillAmountFields
-            defaultTaxable={rupees(taxable)}
-            defaultRate={(GST_RATES as readonly number[]).includes(rate) ? rate : 18}
+            defaultTotal={rupees(bill.taxablePaise + bill.cgstPaise + bill.sgstPaise + bill.igstPaise)}
             defaultInterState={bill.igstPaise > 0}
             interStateLabel="Inter-state supply (IGST instead of CGST and SGST)"
           />

@@ -2,72 +2,49 @@
 
 import { useState } from "react";
 import { Field, inputClass } from "@/components/ui";
-import { GST_RATES, DEFAULT_GST_RATE } from "@/config/company";
+import { DEEMED_GST_RATE } from "@/config/company";
 import { formatINR, parseRupeesToPaise } from "@/lib/domain/money";
 
 /**
- * Taxable value, GST rate and inter-state switch, with the bill total shown as the user types.
- * The total uses the same rounding as the save action, so the preview matches what gets saved.
+ * One box for the total amount, GST included. GST is deemed at the fixed rate, so the taxable value and tax
+ * are worked out from the total. The preview uses the same split as the save action.
  */
 export function BillAmountFields({
-  defaultTaxable = "",
-  defaultRate = DEFAULT_GST_RATE,
+  defaultTotal = "",
   defaultInterState = false,
-  taxableHint = "Before GST. Indian format is fine, e.g. 1,25,000",
-  taxableLabel = "Taxable value (₹)",
-  gstLabel = "GST rate",
   interStateLabel = "Inter-state (charge IGST instead of CGST + SGST)",
 }: {
-  defaultTaxable?: string;
-  defaultRate?: number;
+  defaultTotal?: string;
   defaultInterState?: boolean;
-  taxableHint?: string;
-  taxableLabel?: string;
-  gstLabel?: string;
   interStateLabel?: string;
 }) {
-  const [taxable, setTaxable] = useState(defaultTaxable);
-  const [rate, setRate] = useState(defaultRate);
+  const [total, setTotal] = useState(defaultTotal);
   const [interState, setInterState] = useState(defaultInterState);
+  const rate = DEEMED_GST_RATE;
 
-  let taxablePaise: number | null = null;
+  let totalPaise: number | null = null;
   try {
-    taxablePaise = taxable.trim() ? parseRupeesToPaise(taxable) : null;
+    totalPaise = total.trim() ? parseRupeesToPaise(total) : null;
   } catch {
-    taxablePaise = null;
+    totalPaise = null;
   }
-  const taxPaise = taxablePaise === null ? null : Math.round((taxablePaise * rate) / 100);
-  const halfPaise = taxablePaise === null ? null : Math.round((taxablePaise * rate) / 200);
-  // Intra-state tax is two rounded halves, so the total is built the same way the save action builds it.
-  const totalPaise =
-    taxablePaise === null || taxPaise === null || halfPaise === null
-      ? null
-      : taxablePaise + (interState ? taxPaise : 2 * halfPaise);
+  const taxablePaise = totalPaise === null ? null : Math.round((totalPaise * 100) / (100 + rate));
+  const taxPaise = totalPaise === null || taxablePaise === null ? null : totalPaise - taxablePaise;
+  const cgstPaise = taxPaise === null ? null : Math.floor(taxPaise / 2);
 
   return (
     <>
-      <div className="grid gap-4 md:grid-cols-2">
-        <Field label={taxableLabel} hint={taxableHint}>
-          <input
-            name="taxable"
-            required
-            inputMode="decimal"
-            value={taxable}
-            onChange={(e) => setTaxable(e.target.value)}
-            className={inputClass}
-            placeholder="0.00"
-          />
-        </Field>
-        <Field label={gstLabel}>
-          <select name="gstRate" value={String(rate)} onChange={(e) => setRate(Number(e.target.value))} className={inputClass}>
-            {GST_RATES.map((r) => (
-              <option key={r} value={r}>
-                {r}%
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
+      <Field label={`Total amount incl. ${rate}% GST (₹)`} hint="Enter the amount including GST. Indian format is fine, e.g. 1,25,000">
+        <input
+          name="total"
+          required
+          inputMode="decimal"
+          value={total}
+          onChange={(e) => setTotal(e.target.value)}
+          className={inputClass}
+          placeholder="0.00"
+        />
+      </Field>
       <label className="flex items-center gap-2 text-sm">
         <input
           type="checkbox"
@@ -92,11 +69,11 @@ export function BillAmountFields({
           <>
             <div className="flex justify-between tabular-nums">
               <span className="text-muted">CGST @ {rate / 2}%</span>
-              <span>{halfPaise === null ? "—" : formatINR(halfPaise)}</span>
+              <span>{cgstPaise === null ? "—" : formatINR(cgstPaise)}</span>
             </div>
             <div className="flex justify-between tabular-nums">
               <span className="text-muted">SGST @ {rate / 2}%</span>
-              <span>{halfPaise === null ? "—" : formatINR(halfPaise)}</span>
+              <span>{taxPaise === null || cgstPaise === null ? "—" : formatINR(taxPaise - cgstPaise)}</span>
             </div>
           </>
         )}

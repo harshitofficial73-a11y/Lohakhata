@@ -125,7 +125,11 @@ export const EXPENSE_CATEGORIES = [
   "Interest expenses",
   "Office expenses",
   "Miscellaneous expenses",
+  "Small expenses (petty cash)",
 ] as const;
+
+/** Category used by the small-expense quick form. */
+export const SMALL_EXPENSE_CATEGORY = "Small expenses (petty cash)";
 
 export const EVIDENCE_CATEGORIES = [
   "Supplier invoice",

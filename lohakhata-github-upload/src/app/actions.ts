@@ -28,7 +28,7 @@ import {
   type PaymentMode,
 } from "@/lib/domain/types";
 import { sniffEvidenceType, sha256Hex, evidenceStoragePath, safeFilename, type EvidenceMime } from "@/lib/evidence";
-import { COMPANY } from "@/config/company";
+import { COMPANY, DEEMED_GST_RATE } from "@/config/company";
 
 export interface ActionState {
   ok: boolean;
@@ -323,8 +323,7 @@ export async function createBillAction(_prev: ActionState | null, fd: FormData):
   const date = str(fd, "date");
   const dueDate = str(fd, "dueDate");
   const partyId = str(fd, "partyId");
-  const taxableRaw = str(fd, "taxable");
-  const rate = Number(str(fd, "gstRate"));
+  const totalRaw = str(fd, "total");
   const interState = isOn(fd, "interState");
   const confirm = isOn(fd, "confirmWarnings");
   const description = str(fd, "description");
@@ -337,21 +336,23 @@ export async function createBillAction(_prev: ActionState | null, fd: FormData):
   } catch (e) {
     errors.push(errMessage(e));
   }
-  if (!Number.isFinite(rate) || rate < 0 || rate > 100) errors.push("Choose a GST rate");
   if (errors.length) return fail(errors);
   const evidence = await pendingEvidence(fd);
   if (typeof evidence === "string") return fail([evidence]);
 
-  let taxablePaise: number;
+  let totalPaise: number;
   try {
-    taxablePaise = parseRupeesToPaise(taxableRaw);
+    totalPaise = parseRupeesToPaise(totalRaw);
   } catch (e) {
     return fail([errMessage(e)]);
   }
+  if (totalPaise <= 0) return fail(["Enter the total amount"]);
 
-  // Tax is computed in integer paise. Intra-state splits the rate equally into CGST and SGST.
-  const totalTax = Math.round((taxablePaise * rate) / 100);
-  const half = Math.round((taxablePaise * rate) / 200);
+  // The amount entered includes the deemed GST, so the taxable value and tax are split back out of it, in paise.
+  const rate = DEEMED_GST_RATE;
+  const taxablePaise = Math.round((totalPaise * 100) / (100 + rate));
+  const totalTax = totalPaise - taxablePaise;
+  const cgst = Math.floor(totalTax / 2);
   const input: BillInput = {
     kind,
     number,
@@ -359,8 +360,8 @@ export async function createBillAction(_prev: ActionState | null, fd: FormData):
     dueDate,
     partyId,
     taxablePaise,
-    cgstPaise: interState ? 0 : half,
-    sgstPaise: interState ? 0 : half,
+    cgstPaise: interState ? 0 : cgst,
+    sgstPaise: interState ? 0 : totalTax - cgst,
     igstPaise: interState ? totalTax : 0,
     description: description || undefined,
     // Free text. Only sales bills record where the goods went.

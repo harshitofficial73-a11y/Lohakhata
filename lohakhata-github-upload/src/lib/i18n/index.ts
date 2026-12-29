@@ -26,7 +26,7 @@ const en = {
   "nav.approvals": "Approvals",
   "nav.reports": "Reports",
   "nav.opening": "Opening balances",
-  "nav.audit": "Audit trail",
+  "nav.audit": "History",
   "nav.menu": "Menu",
   "nav.language": "Language",
   "nav.signOut": "Sign out",

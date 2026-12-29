@@ -37,20 +37,20 @@ describe("server action flow", () => {
     expect(supplier.openingBalancePaise).toBe(-100000);
 
     // Sales bill, 18% intra-state: 1,00,000 taxable -> CGST 9,000 + SGST 9,000
-    const sale = await createBillAction(null, form({ kind: "sale", number: "INV-001", date: "2026-11-01", dueDate: "2026-11-30", partyId: customer.id, taxable: "1,00,000", gstRate: "18" }));
+    const sale = await createBillAction(null, form({ kind: "sale", number: "INV-001", date: "2026-11-01", dueDate: "2026-11-30", partyId: customer.id, total: "1,18,000" }));
     expect(sale.ok).toBe(true);
 
     // Duplicate invoice number is blocked
-    const dup = await createBillAction(null, form({ kind: "sale", number: "inv-001", date: "2026-11-02", dueDate: "2026-12-01", partyId: customer.id, taxable: "5,000", gstRate: "18" }));
+    const dup = await createBillAction(null, form({ kind: "sale", number: "inv-001", date: "2026-11-02", dueDate: "2026-12-01", partyId: customer.id, total: "5,900" }));
     expect(dup.ok).toBe(false);
     expect(dup.errors?.[0]).toMatch(/already recorded/);
 
     // Purchase bill, inter-state 18%
-    const purchase = await createBillAction(null, form({ kind: "purchase", number: "CT/55", date: "2026-12-01", dueDate: "2026-12-31", partyId: supplier.id, taxable: "50,000", gstRate: "18", interState: true }));
+    const purchase = await createBillAction(null, form({ kind: "purchase", number: "CT/55", date: "2026-12-01", dueDate: "2026-12-31", partyId: supplier.id, total: "59,000", interState: true }));
     expect(purchase.ok).toBe(true);
 
     // Wrong party type is rejected
-    const wrong = await createBillAction(null, form({ kind: "sale", number: "X1", date: "2026-11-02", dueDate: "2026-12-01", partyId: supplier.id, taxable: "100", gstRate: "18" }));
+    const wrong = await createBillAction(null, form({ kind: "sale", number: "X1", date: "2026-11-02", dueDate: "2026-12-01", partyId: supplier.id, total: "118" }));
     expect(wrong.ok).toBe(false);
 
     // Receipt of 50,000 with UTR; repeated UTR is blocked
